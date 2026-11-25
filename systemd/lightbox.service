@@ -1,0 +1,14 @@
+[Unit]
+Description=Lightbox Light Controller
+After=network-online.target
+ 
+[Service]
+ExecStart=/usr/bin/python /srv/lightbox/lightbox.py
+WorkingDirectory=/srv/lightbox/
+StandardOutput=inherit
+StandardError=inherit
+Restart=always
+User=root
+ 
+[Install]
+WantedBy=multi-user.target

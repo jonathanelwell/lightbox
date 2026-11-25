@@ -1,3 +1,11 @@
+# Secrets: real MQTT settings live only on the Pi
+lightbox_config.py
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
 # Windows image file caches
 Thumbs.db
 ehthumbs.db

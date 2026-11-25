@@ -1,0 +1,31 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Deploy to Pi",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/deploy.ps1",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Deploy to Pi (install service file too)",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/deploy.ps1 -InstallService",
+      "problemMatcher": []
+    },
+    {
+      "label": "Pi: follow lightbox logs",
+      "type": "shell",
+      "command": "ssh -t pi@10.85.125.40 journalctl -u lightbox -f",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Pi: service status",
+      "type": "shell",
+      "command": "ssh pi@10.85.125.40 systemctl status lightbox --no-pager",
+      "problemMatcher": []
+    }
+  ]
+}
