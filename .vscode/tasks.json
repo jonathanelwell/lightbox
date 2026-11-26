@@ -15,6 +15,27 @@
       "problemMatcher": []
     },
     {
+      "label": "Deploy to Pi (install dependencies too)",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File ${workspaceFolder}/deploy.ps1 -InstallDeps",
+      "problemMatcher": []
+    },
+    {
+      "label": "Local: run backend (fake relays, :8080)",
+      "type": "shell",
+      "command": "${workspaceFolder}/.venv/Scripts/python ${workspaceFolder}/lightbox.py",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Local: web UI dev server",
+      "type": "shell",
+      "command": "npm run dev",
+      "options": { "cwd": "${workspaceFolder}/web" },
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
       "label": "Pi: follow lightbox logs",
       "type": "shell",
       "command": "ssh -t pi@10.85.125.40 journalctl -u lightbox -f",

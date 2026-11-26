@@ -1,80 +1,53 @@
 #! /usr/bin/python
+"""Lightbox: 8-channel Christmas light controller.
 
-import random
-import time
-import paho.mqtt.client as mqtt
-import board
-from digitalio import DigitalInOut, Direction
+Runs the relays, the MQTT ON/OFF bridge, the show player and the web UI in one
+process (only one process can own the GPIO pins).
+"""
 
-CHANNEL_ON  = False
-CHANNEL_OFF = True
+import logging
+import os
+import sys
 
-#defines all the channels pins
-channels = {
-				1: {"pin": board.D17, "channel": None},
-				2: {"pin": board.D27, "channel": None},
-				3: {"pin": board.D22, "channel": None},
-				4: {"pin": board.D23, "channel": None},
-				5: {"pin": board.D24, "channel": None},
-				6: {"pin": board.D25, "channel": None},
-				7: {"pin": board.D5, "channel": None},
-				8: {"pin": board.D6, "channel": None}
-		   }
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 
-# MQTT connection settings live in lightbox_config.py, which stays on the Pi
-# and is not committed. See lightbox_config.example.py for the format.
-from lightbox_config import mqtt_port, mqtt_broker, mqtt_client_id, mqtt_username, mqtt_password
+from app import mqtt_bridge  # noqa: E402
+from app.hardware import Relays  # noqa: E402
+from app.player import ShowPlayer  # noqa: E402
+from app.store import Store  # noqa: E402
+from app.web import create_app  # noqa: E402
 
-mqtt_topic_command = "home/lighting/christmas_lights-command"
-mqtt_topic_status = "home/lighting/christmas_lights-status"
+# Settings live in lightbox_config.py, which stays on the Pi and is not committed.
+# See lightbox_config.example.py. Everything is optional so the app runs locally.
+try:
+    import lightbox_config as config
+except ImportError:
+    config = None
 
-#=================== HARDAWRE FUNCTIONS ===================	
-def channel_setup():
-	#setups up the channels for output and turns them off (True = Off)
-	for channel in channels:
-		channels[channel]["channel"] = DigitalInOut( channels[channel]["pin"] )
-		channels[channel]["channel"].direction = Direction.OUTPUT
-		channels[channel]["channel"].value = True
-		
-def channel_set( channel, state ):
-	print( "Setting channel ", channel, " to ", state)
-	channels[channel]["channel"].value = state
-		
-def allon():
-	print( "Turning all channels on")
-	for channel in channels:
-		channels[channel]["channel"].value = CHANNEL_ON
-		
-def alloff():
-	print( "Turning all channels off")
-	for channel in channels:
-		channels[channel]["channel"].value = CHANNEL_OFF
+ON_PI = os.name == "posix"
 
-#=================== MQTT FUNCTIONS ===================
-def mqtt_on_connect(client, userdata, flags, rc):
-	print( "Connected with result code " + str(rc) )
-	client.subscribe( mqtt_topic_command )
 
-def mqtt_on_message(client, userdata, message):
-	command = message.payload.decode()
-	print( "Recieved command ", command )
-	if command == 'ON': 
-		allon()
-		client.publish( mqtt_topic_status, "ON" )
-	elif command == "OFF": 
-		alloff()
-		client.publish( mqtt_topic_status, "OFF" )
-	else: 
-		print("Unrecognized command")
+def setting(name, default):
+    return getattr(config, name, default) if config else default
 
-channel_setup()
 
-mqtt_client = mqtt.Client(mqtt_client_id, True)
-mqtt_client.username_pw_set(mqtt_username, mqtt_password)
-mqtt_client.on_connect = mqtt_on_connect
-mqtt_client.on_message = mqtt_on_message
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-result_connect = mqtt_client.connect(mqtt_broker, mqtt_port)
-time.sleep(5)
+    data_dir = setting("data_dir", "/srv/lightbox/data" if ON_PI else os.path.join(HERE, "data"))
+    port = int(setting("web_port", 80 if ON_PI else 8080))
 
-mqtt_client.loop_forever()
+    relays = Relays()
+    store = Store(data_dir)
+    player = ShowPlayer(relays, store, audio_device=setting("audio_device", None))
+    mqtt_bridge.start(config, relays, player)
+    app = create_app(store, relays, player)
+
+    from waitress import serve
+    logging.getLogger(__name__).info("web UI on port %d, data in %s", port, data_dir)
+    serve(app, host="0.0.0.0", port=port, threads=6)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,8 +1,20 @@
 # Copy to lightbox_config.py on the Pi (/srv/lightbox/) and fill in real values.
 # lightbox_config.py is git-ignored and is never overwritten by deploy.ps1.
+# Every setting is optional; without MQTT settings the MQTT bridge is disabled.
 
 mqtt_port = 1883
 mqtt_broker = 'your-broker.example.com'
 mqtt_client_id = 'xmas_lightbox'
 mqtt_username = 'your-username'
 mqtt_password = 'your-password'
+
+# Web UI port (default 80 on the Pi, 8080 elsewhere).
+# web_port = 80
+
+# Where songs, sequences and settings are stored.
+# data_dir = '/srv/lightbox/data'
+
+# mpv audio output, e.g. 'alsa/plughw:CARD=Headphones'. List options with:
+#   mpv --audio-device=help
+# None uses the system default.
+# audio_device = None

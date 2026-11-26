@@ -1,17 +1,42 @@
 # lightbox
 
 8-channel Christmas light controller running on a Raspberry Pi 3 (Raspbian 11, Python 3.9).
-Lights are switched through relays on GPIO pins and controlled over MQTT (e.g. from Home Assistant).
+Lights are switched through relays on GPIO pins. A web UI on the Pi manages a song library,
+an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT ON/OFF
+(e.g. from Home Assistant) still works.
+
+**Web UI:** http://10.85.125.40/
+
+## Features
+
+- **Song library:** drag-and-drop upload (MP3/WAV/OGG/FLAC/M4A, up to 60 MB), rename, delete.
+- **Sequence editor:** waveform, time ruler and 8 channel lanes.
+  - Drag in a lane to add an ON block. Drag blocks to move them and their edges to resize. Shift-click to multi-select. Right-click or Del to delete.
+  - Ctrl+Z and Ctrl+Shift+Z undo and redo.
+  - **Beat grid:** BPM (or tap tempo), beat-1 offset and a 1/4–1/32 grid with snapping. Hold Alt to bypass snapping.
+  - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
+  - Preview bulbs show which channels are on at the playhead. Autosaves.
+- **Play on lights:** the Pi plays the song through `mpv` and switches the relays in time with it.
+- **Settings:** channel names, audio latency compensation and manual relay test switches.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `lightbox.py` | Main controller, run by `lightbox.service`. Listens on MQTT for `ON` / `OFF`. |
-| `lightbox_config.example.py` | Template for MQTT settings. The real `lightbox_config.py` lives only on the Pi (git-ignored). |
+| `lightbox.py` | Entry point, run by `lightbox.service`. Starts relays, MQTT, show player and web server in one process. |
+| `app/hardware.py` | Relay channels (falls back to fake relays when not on a Pi). |
+| `app/player.py` | Show player: mpv playback plus relay scheduling synced to mpv's position. |
+| `app/store.py` | JSON file storage for songs, sequences and settings. |
+| `app/web.py` | Flask REST API (`/api/...`) and static UI. |
+| `app/mqtt_bridge.py` | MQTT ON/OFF. ON/OFF stops any running show. |
+| `web/` | Svelte 5 + Vite frontend; `npm run build` → `web/dist`. |
+| `lightbox_config.example.py` | Template for settings. The real `lightbox_config.py` lives only on the Pi (git-ignored). |
 | `tools/` | Hand-run test scripts: `allon.py`, `alloff.py`, `sequence.py`. |
 | `systemd/lightbox.service` | systemd unit (installed at `/lib/systemd/system/lightbox.service`). |
-| `deploy.ps1` | Copies code to the Pi and restarts the service. |
+| `deploy.ps1` | Builds the UI, copies code to the Pi and restarts the service. |
+
+The Pi stores data in `/srv/lightbox/data/` (`settings.json` and `songs/<id>/{song.json, audio.*, peaks.json, sequence.json}`).
+Deploys never touch it. Sequence intervals are `[start_ms, end_ms]` per channel.
 
 ### Channel → GPIO (BCM) map
 
@@ -23,16 +48,28 @@ Relays are active-low: `False` = on, `True` = off.
 
 ## Development
 
-Edit locally in VS Code, then deploy:
+Requires [Node.js](https://nodejs.org/) (LTS) on the Windows PC to build the UI.
 
 ```powershell
-.\deploy.ps1                  # copy code + restart service
+.\deploy.ps1                  # build UI, copy code, restart service
+.\deploy.ps1 -InstallDeps     # first time: apt install mpv, pip install flask + waitress on the Pi
 .\deploy.ps1 -InstallService  # also reinstall the systemd unit
+.\deploy.ps1 -SkipBuild       # reuse the existing web/dist
 ```
 
-Or use **Terminal → Run Build Task** (Ctrl+Shift+B) → *Deploy to Pi*. Other tasks: follow logs, service status.
+Or use **Terminal → Run Build Task** (Ctrl+Shift+B) → *Deploy to Pi*.
 
-Deploy uses SSH key auth to `pi@10.85.125.40` and never overwrites `/srv/lightbox/lightbox_config.py`.
+### Running locally
+
+The backend runs on Windows with fake relays, no MQTT, and lights-only shows (no mpv):
+
+```powershell
+python -m venv .venv; .venv\Scripts\pip install flask waitress
+.venv\Scripts\python lightbox.py          # http://localhost:8080, data in .\data
+cd web; npm install; npm run dev          # http://localhost:5173 with hot reload, proxies /api to :8080
+```
+
+To develop the UI against the real Pi instead, run `$env:LIGHTBOX_API='http://10.85.125.40'; npm run dev`.
 
 ### Running the tools
 
@@ -46,5 +83,7 @@ sudo systemctl start lightbox
 
 ## Pi setup notes
 
-- Python deps: `paho-mqtt`, `adafruit-blinka` (`board`, `digitalio`).
-- Code lives in `/srv/lightbox` (owner `pi`), service runs as root.
+- Python deps: `paho-mqtt`, `adafruit-blinka` (`board`, `digitalio`), `flask`, `waitress`. System: `mpv`.
+- Code lives in `/srv/lightbox` (owner `pi`), service runs as root. Web UI on port 80.
+- Optional settings in `lightbox_config.py`: `web_port`, `data_dir`, `audio_device`. Run `mpv --audio-device=help` to list output devices.
+- Test audio output with `speaker-test -c2 -t wav` or `aplay -l`. If lights and music drift apart by a constant amount, adjust **Audio latency** in Settings.

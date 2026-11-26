@@ -1,6 +1,13 @@
 # Secrets: real MQTT settings live only on the Pi
 lightbox_config.py
 
+# Songs, sequences and settings (on the Pi: /srv/lightbox/data)
+data/
+
+# Web UI build
+web/node_modules/
+web/dist/
+
 # Python
 __pycache__/
 *.pyc

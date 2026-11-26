@@ -1,0 +1,146 @@
+"""Flask app: REST API under /api and the built Svelte UI (web/dist) at /."""
+
+import json
+import logging
+import os
+
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
+
+from .hardware import CHANNEL_COUNT
+from .store import Invalid, NotFound
+
+log = logging.getLogger(__name__)
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "dist")
+MAX_UPLOAD_BYTES = 60 * 1024 * 1024
+
+
+def create_app(store, relays, player):
+    app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
+
+    @app.errorhandler(NotFound)
+    def _not_found(exc):
+        return jsonify(error="not found"), 404
+
+    @app.errorhandler(Invalid)
+    def _invalid(exc):
+        return jsonify(error=str(exc)), 400
+
+    @app.errorhandler(413)
+    def _too_large(exc):
+        return jsonify(error="file too large (max %d MB)" % (MAX_UPLOAD_BYTES // 1024 // 1024)), 413
+
+    def body():
+        data = request.get_json(silent=True)
+        if data is None:
+            raise Invalid("expected a JSON body")
+        return data
+
+    # ---------- settings ----------
+    @app.get("/api/settings")
+    def get_settings():
+        return jsonify(store.get_settings())
+
+    @app.put("/api/settings")
+    def put_settings():
+        return jsonify(store.update_settings(body()))
+
+    # ---------- songs ----------
+    @app.get("/api/songs")
+    def list_songs():
+        return jsonify(store.list_songs())
+
+    @app.post("/api/songs")
+    def upload_song():
+        audio = request.files.get("file")
+        peaks_file = request.files.get("peaks")
+        if audio is None or peaks_file is None:
+            raise Invalid("file and peaks are required")
+        try:
+            peaks = json.load(peaks_file.stream)
+        except ValueError:
+            raise Invalid("peaks must be JSON")
+        meta = store.add_song(audio, request.form.get("title"), request.form.get("duration"), peaks)
+        log.info("uploaded song %s (%s)", meta["id"], meta["title"])
+        return jsonify(meta), 201
+
+    @app.get("/api/songs/<song_id>")
+    def get_song(song_id):
+        return jsonify(store.get_song(song_id))
+
+    @app.patch("/api/songs/<song_id>")
+    def patch_song(song_id):
+        return jsonify(store.update_song(song_id, body()))
+
+    @app.delete("/api/songs/<song_id>")
+    def delete_song(song_id):
+        if player.status().get("song_id") == song_id:
+            player.stop()
+        store.delete_song(song_id)
+        return "", 204
+
+    @app.get("/api/songs/<song_id>/audio")
+    def song_audio(song_id):
+        return send_file(store.audio_path(song_id), conditional=True, max_age=0)
+
+    @app.get("/api/songs/<song_id>/peaks")
+    def song_peaks(song_id):
+        return send_file(store.peaks_path(song_id), mimetype="application/json", max_age=0)
+
+    @app.get("/api/songs/<song_id>/sequence")
+    def get_sequence(song_id):
+        return jsonify(store.get_sequence(song_id))
+
+    @app.put("/api/songs/<song_id>/sequence")
+    def put_sequence(song_id):
+        return jsonify(store.save_sequence(song_id, body()))
+
+    # ---------- show & lights ----------
+    @app.post("/api/show/play")
+    def show_play():
+        player.play(body().get("song_id"))
+        return jsonify(player.status())
+
+    @app.post("/api/show/stop")
+    def show_stop():
+        player.stop()
+        return jsonify(player.status())
+
+    @app.get("/api/show/status")
+    def show_status():
+        return jsonify(player.status())
+
+    @app.post("/api/lights")
+    def lights():
+        data = body()
+        on = data.get("on")
+        if not isinstance(on, bool):
+            raise Invalid("'on' must be true or false")
+        player.stop()
+        channel = data.get("channel")
+        if channel is None:
+            relays.set_all(on)
+        elif isinstance(channel, int) and 1 <= channel <= CHANNEL_COUNT:
+            relays.set(channel, on)
+        else:
+            raise Invalid("channel must be 1-%d" % CHANNEL_COUNT)
+        return jsonify(player.status())
+
+    # ---------- UI ----------
+    @app.get("/")
+    @app.get("/<path:path>")
+    def ui(path="index.html"):
+        if path.startswith("api/"):
+            abort(404)
+        if not os.path.isdir(STATIC_DIR):
+            return ("Web UI not built. Run `npm run build` in web/ (deploy.ps1 does this).", 503)
+        full = os.path.join(STATIC_DIR, path)
+        if not os.path.isfile(full):
+            path = "index.html"
+        resp = send_from_directory(STATIC_DIR, path)
+        if path == "index.html":
+            resp.cache_control.no_cache = True
+        return resp
+
+    return app
