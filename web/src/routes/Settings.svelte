@@ -3,6 +3,7 @@
 
   let names = $state({});
   let latency = $state(0);
+  let lockout = $state(10);
   let initialised = false;
   let saving = $state(false);
   let message = $state('');
@@ -13,6 +14,7 @@
       initialised = true;
       names = { ...app.settings.channels };
       latency = app.settings.audio_latency_ms;
+      lockout = app.settings.button_lockout_s;
     }
   });
 
@@ -21,7 +23,11 @@
     saving = true;
     message = '';
     try {
-      await saveSettings({ channels: names, audio_latency_ms: Number(latency) || 0 });
+      await saveSettings({
+        channels: names,
+        audio_latency_ms: Number(latency) || 0,
+        button_lockout_s: Math.max(0, Number(lockout) || 0),
+      });
       names = { ...app.settings.channels };
       message = 'Saved';
     } catch (e) {
@@ -64,6 +70,15 @@
     <p class="muted small">
       How long the speaker lags behind the player on the Pi. Positive values delay the lights to match.
       Adjust this if lights are consistently early or late during a show.
+    </p>
+
+    <h2>Show button</h2>
+    <label class="latency">
+      Lockout <input type="number" min="0" max="600" step="1" bind:value={lockout} /> seconds
+    </label>
+    <p class="muted small">
+      After the button starts a show, further presses are ignored for this long. After that, a press stops the
+      show, and the next press plays the next song in the queue. Stop in this web UI always works.
     </p>
 
     <div class="row">

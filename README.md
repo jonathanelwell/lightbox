@@ -9,7 +9,13 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 
 ## Features
 
-- **Song library:** drag-and-drop upload (MP3/WAV/OGG/FLAC/M4A, up to 60 MB), rename, delete.
+- **Show queue / song library:** drag-and-drop upload (MP3/WAV/OGG/FLAC/M4A, up to 60 MB), rename, delete.
+  Drag ⠿ or use ↑↓ to set the play order. Untick "In queue" to skip a song, and use "Set as next" to choose what plays next.
+- **Show button** (physical pin 37 / BCM 26):
+  - A press while idle plays the "Up next" song, and the queue moves on to the following one. It loops back to the top after the last song.
+  - While a show plays, presses are ignored for the **lockout** (Settings, default 10 s). After that, a press stops the show, and the next press plays the next song.
+  - "Simulate button press" on the Queue page does the same thing.
+  - Manual "Play on lights" doesn't move the queue, and Stop in the web UI always works.
 - **Sequence editor:** waveform, time ruler and 8 channel lanes.
   - Drag in a lane to add an ON block. Drag blocks to move them and their edges to resize. Shift-click to multi-select. Right-click or Del to delete.
   - Ctrl+Z and Ctrl+Shift+Z undo and redo.
@@ -25,8 +31,9 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 | --- | --- |
 | `lightbox.py` | Entry point, run by `lightbox.service`. Starts relays, MQTT, show player and web server in one process. |
 | `app/hardware.py` | Relay channels (falls back to fake relays when not on a Pi). |
-| `app/player.py` | Show player: mpv playback plus relay scheduling synced to mpv's position. |
-| `app/store.py` | JSON file storage for songs, sequences and settings. |
+| `app/player.py` | Show player: mpv playback plus relay scheduling synced to mpv's position. Button press logic. |
+| `app/button.py` | Show button input with software debounce. |
+| `app/store.py` | JSON file storage for songs, sequences, settings and the show queue. |
 | `app/web.py` | Flask REST API (`/api/...`) and static UI. |
 | `app/mqtt_bridge.py` | MQTT ON/OFF. ON/OFF stops any running show. |
 | `web/` | Svelte 5 + Vite frontend; `npm run build` → `web/dist`. |
@@ -35,7 +42,7 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 | `systemd/lightbox.service` | systemd unit (installed at `/lib/systemd/system/lightbox.service`). |
 | `deploy.ps1` | Builds the UI, copies code to the Pi and restarts the service. |
 
-The Pi stores data in `/srv/lightbox/data/` (`settings.json` and `songs/<id>/{song.json, audio.*, peaks.json, sequence.json}`).
+The Pi stores data in `/srv/lightbox/data/` (`settings.json`, `queue.json` and `songs/<id>/{song.json, audio.*, peaks.json, sequence.json}`).
 Deploys never touch it. Sequence intervals are `[start_ms, end_ms]` per channel.
 
 ### Channel → GPIO (BCM) map
@@ -45,6 +52,12 @@ Deploys never touch it. Sequence intervals are `[start_ms, end_ms]` per channel.
 | Pin | D17 | D27 | D22 | D23 | D24 | D25 | D5 | D6 |
 
 Relays are active-low: `False` = on, `True` = off.
+
+| Input | Pin |
+| --- | --- |
+| Show button | BCM 26 (`D26`) = physical pin 37 ("GPIO 25" on WiringPi pinouts). External pull-up; pressed = low. Debounced in software (30 ms). Change it with `button_pin` in `lightbox_config.py`. |
+
+The speaker is on the Pi's 3.5 mm headphone jack (the default ALSA output).
 
 ## Development
 

@@ -44,6 +44,12 @@ export async function stopShow() {
   app.status = await api.stop();
 }
 
+export async function pressButton() {
+  const r = await api.pressButton();
+  app.status = r.status;
+  return r.result;
+}
+
 export async function setLights(channel, on) {
   app.status = await api.lights(channel, on);
 }

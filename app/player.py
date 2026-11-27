@@ -98,19 +98,25 @@ class ShowPlayer:
         self._thread = None
         self._stop = threading.Event()
         self._status = {"playing": False}
+        self._started = 0.0                     # monotonic time the current show started
+        self._button_lock = threading.Lock()
 
     # ---------- public API ----------
-    def play(self, song_id):
+    def play(self, song_id, source="manual"):
+        """Start a show. source="queue" (button) also moves the queue on to the next song."""
         song = self.store.get_song(song_id)          # raises NotFound
         sequence = self.store.get_sequence(song_id)
         audio = self.store.audio_path(song_id)
         latency = self.store.get_settings()["audio_latency_ms"] / 1000.0
+        if source == "queue":
+            self.store.advance_queue(song_id)
         with self._lock:
             self._stop_locked()
             self._stop = threading.Event()
+            self._started = time.monotonic()
             self._status = {
                 "playing": True, "song_id": song_id, "title": song["title"],
-                "duration": song["duration"], "position": 0.0,
+                "duration": song["duration"], "position": 0.0, "source": source,
             }
             self._thread = threading.Thread(
                 target=self._run, name="show",
@@ -123,9 +129,43 @@ class ShowPlayer:
         with self._lock:
             self._stop_locked()
 
+    def button_press(self):
+        """Show button: idle -> play next in queue; playing -> stop, once the lockout has passed.
+
+        Returns "started", "stopped", "locked" or "empty".
+        """
+        with self._button_lock:
+            if self._status.get("playing"):
+                remaining = self._lockout_remaining()
+                if remaining > 0:
+                    log.info("button ignored: lockout %.1fs remaining", remaining)
+                    return "locked"
+                log.info("button: stopping show")
+                self.stop()
+                return "stopped"
+            song_id = self.store.next_in_queue()
+            if not song_id:
+                log.info("button: queue is empty (no enabled songs)")
+                return "empty"
+            self.play(song_id, source="queue")
+            return "started"
+
+    def _lockout_remaining(self):
+        lockout = self.store.get_settings()["button_lockout_s"]
+        return max(0.0, lockout - (time.monotonic() - self._started))
+
     def status(self):
         st = dict(self._status)
         st["channels"] = {str(k): v for k, v in self.relays.state().items()}
+        if st.get("playing"):
+            st["lockout_remaining"] = round(self._lockout_remaining(), 1)
+        nxt = self.store.next_in_queue()
+        st["queue_next"] = None
+        if nxt:
+            try:
+                st["queue_next"] = {"id": nxt, "title": self.store.get_song(nxt)["title"]}
+            except Exception:
+                pass
         return st
 
     # ---------- internals ----------

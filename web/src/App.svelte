@@ -31,7 +31,7 @@
 <header>
   <a class="brand" href="#/">🎄 Lightbox</a>
   <nav>
-    <a href="#/" class:active={route.name !== 'settings'}>Songs</a>
+    <a href="#/" class:active={route.name !== 'settings'}>Queue</a>
     <a href="#/settings" class:active={route.name === 'settings'}>Settings</a>
   </nav>
   <div class="status">
@@ -39,6 +39,9 @@
       <span class="error">Controller offline</span>
     {:else if app.status.playing}
       <span class="live">● {app.status.title} · {formatTime(app.status.position)}</span>
+      <span class="muted">
+        {app.status.source === 'queue' ? 'started by button' : 'started manually'}{#if app.status.source === 'queue' && app.status.lockout_remaining > 0}{` · button locked ${Math.ceil(app.status.lockout_remaining)}s`}{/if}
+      </span>
       <button class="danger" onclick={stopShow}>■ Stop</button>
     {/if}
   </div>

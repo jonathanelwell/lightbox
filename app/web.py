@@ -111,6 +111,25 @@ def create_app(store, relays, player):
     def show_status():
         return jsonify(player.status())
 
+    # ---------- queue & button ----------
+    @app.get("/api/queue")
+    def get_queue():
+        return jsonify(store.get_queue())
+
+    @app.put("/api/queue")
+    def put_queue():
+        data = body()
+        return jsonify(store.set_queue(data.get("order"), data.get("enabled")))
+
+    @app.post("/api/queue/next")
+    def queue_next():
+        return jsonify(store.set_queue_next(body().get("song_id")))
+
+    @app.post("/api/button")
+    def button():
+        result = player.button_press()
+        return jsonify(result=result, status=player.status())
+
     @app.post("/api/lights")
     def lights():
         data = body()

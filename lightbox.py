@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from app import mqtt_bridge  # noqa: E402
+from app.button import start_button  # noqa: E402
 from app.hardware import Relays  # noqa: E402
 from app.player import ShowPlayer  # noqa: E402
 from app.store import Store  # noqa: E402
@@ -42,6 +43,8 @@ def main():
     store = Store(data_dir)
     player = ShowPlayer(relays, store, audio_device=setting("audio_device", None))
     mqtt_bridge.start(config, relays, player)
+    # Show button: BCM 26 = physical pin 37 (labelled "GPIO 25" on WiringPi pinouts).
+    start_button(setting("button_pin", "D26"), player.button_press)
     app = create_app(store, relays, player)
 
     from waitress import serve

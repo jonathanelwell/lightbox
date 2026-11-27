@@ -11,7 +11,12 @@
 
 ## Architecture
 - One process owns the GPIO: `lightbox.py` starts `app/hardware.Relays`, the MQTT bridge, `app/player.ShowPlayer` and the Flask app (`app/web.py`, served by waitress).
-- `ShowPlayer.play(song_id)` is the entry point for starting a show. The future GPIO button should call it.
+- `ShowPlayer.play(song_id, source)` starts a show. `ShowPlayer.button_press()` is the show button logic:
+  - Idle: play the queue's next song. `source="queue"` advances the pointer when the show starts.
+  - Playing within the lockout: ignore the press.
+  - Playing after the lockout: stop the show.
+- `app/button.py` polls the button pin (default `D26` = physical pin 37, active-low) with a 30 ms debounce. `POST /api/button` simulates a press.
+- The queue (order, enabled flags, next pointer) is in `data/queue.json` (`Store.get_queue` / `set_queue` / `next_in_queue` / `advance_queue`).
 - The show player syncs relays to mpv's `time-pos` over the JSON IPC socket. Without mpv (Windows) it runs on the monotonic clock with lights only.
 - Waveform peaks are computed in the browser at upload time (`web/src/lib/peaks.js`), so the Pi never decodes audio.
 - Frontend: Svelte 5 + Vite in `web/`, built to `web/dist` (git-ignored). The editor timeline is a canvas (`web/src/lib/timeline.js` draws it, and `web/src/routes/Editor.svelte` handles interaction).
@@ -25,9 +30,9 @@
 
 ## Hardware
 - Relays on BCM pins D17, D27, D22, D23, D24, D25, D5, D6 (channels 1–8), **active-low** (`False` = on).
+- Show button on BCM 26 (physical pin 37). The user's pinout calls it "GPIO 25" (WiringPi numbering). BCM 25 is the channel 6 relay, so don't confuse them.
+- Speaker on the 3.5 mm headphone jack (default ALSA output).
 
 ## Planned work
-- GPIO button to start a show (pin and wiring still needed from the user). It should call `ShowPlayer.play()`.
 - Photo-overlay preview: a photo of the house with lights off, plus one photo per channel on, blended in the browser to preview a show. The editor's preview bulb strip is where this goes.
-- Speaker: the output device isn't decided yet. Set `audio_device` in `lightbox_config.py` once it is.
-- Decided: MQTT ON/OFF stops a running show.
+- Decided: MQTT ON/OFF stops a running show. Manual "Play on lights" doesn't move the queue. The lockout applies only to the physical button.

@@ -14,6 +14,7 @@ AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".oga", ".flac", ".m4a", ".aac"}
 DEFAULT_SETTINGS = {
     "channels": {str(ch): "Channel %d" % ch for ch in range(1, CHANNEL_COUNT + 1)},
     "audio_latency_ms": 0,
+    "button_lockout_s": 10,
 }
 
 MAX_NAME_LEN = 40
@@ -122,8 +123,9 @@ class Store:
         settings = json.loads(json.dumps(DEFAULT_SETTINGS))
         settings["channels"].update(
             {k: v for k, v in stored.get("channels", {}).items() if k in settings["channels"]})
-        if isinstance(stored.get("audio_latency_ms"), (int, float)):
-            settings["audio_latency_ms"] = stored["audio_latency_ms"]
+        for key in ("audio_latency_ms", "button_lockout_s"):
+            if isinstance(stored.get(key), (int, float)):
+                settings[key] = stored[key]
         return settings
 
     def update_settings(self, patch):
@@ -146,8 +148,107 @@ class Store:
                 if not isinstance(lat, (int, float)) or not -2000 <= lat <= 2000:
                     raise Invalid("audio_latency_ms must be between -2000 and 2000")
                 settings["audio_latency_ms"] = int(lat)
+            if "button_lockout_s" in patch:
+                lock = patch["button_lockout_s"]
+                if not isinstance(lock, (int, float)) or not 0 <= lock <= 600:
+                    raise Invalid("button_lockout_s must be between 0 and 600")
+                settings["button_lockout_s"] = lock
             _write_json(self._settings_path(), settings)
             return settings
+
+    # ---------- show queue ----------
+    # queue.json: {"items": [{"id", "enabled"}], "next": id}. The item order is the
+    # library order; the button plays `next` (or the next enabled song after it).
+    def _queue_path(self):
+        return os.path.join(self.data_dir, "queue.json")
+
+    def _load_queue(self, songs):
+        """Stored queue reconciled with the songs on disk (new uploads appended, deleted dropped)."""
+        stored = _read_json(self._queue_path(), {}) or {}
+        items, seen = [], set()
+        for item in stored.get("items", []):
+            sid = item.get("id") if isinstance(item, dict) else None
+            if sid in songs and sid not in seen:
+                items.append({"id": sid, "enabled": bool(item.get("enabled", True))})
+                seen.add(sid)
+        for song in sorted(songs.values(), key=lambda s: (s.get("created", 0), s.get("title", "").lower())):
+            if song["id"] not in seen:
+                items.append({"id": song["id"], "enabled": True})
+        nxt = stored.get("next")
+        if nxt not in songs:
+            nxt = items[0]["id"] if items else None
+        return {"items": items, "next": nxt}
+
+    def _songs_by_id(self):
+        return {s["id"]: s for s in self.list_songs()}
+
+    def get_queue(self):
+        """Queue for the UI: songs in queue order with an `enabled` flag."""
+        with self._lock:
+            songs = self._songs_by_id()
+            q = self._load_queue(songs)
+        items = [dict(songs[i["id"]], enabled=i["enabled"]) for i in q["items"]]
+        return {"items": items, "next": self._resolve_next(q)}
+
+    def set_queue(self, order, enabled):
+        with self._lock:
+            songs = self._songs_by_id()
+            q = self._load_queue(songs)
+            if order is not None:
+                if not isinstance(order, list) or sorted(order) != sorted(songs):
+                    raise Invalid("order must list every song id exactly once")
+                flags = {i["id"]: i["enabled"] for i in q["items"]}
+                q["items"] = [{"id": sid, "enabled": flags.get(sid, True)} for sid in order]
+            if enabled is not None:
+                if not isinstance(enabled, dict):
+                    raise Invalid("enabled must be an object")
+                for item in q["items"]:
+                    if item["id"] in enabled:
+                        item["enabled"] = bool(enabled[item["id"]])
+            _write_json(self._queue_path(), q)
+        return self.get_queue()
+
+    def set_queue_next(self, song_id):
+        with self._lock:
+            songs = self._songs_by_id()
+            if song_id not in songs:
+                raise NotFound(song_id)
+            q = self._load_queue(songs)
+            q["next"] = song_id
+            _write_json(self._queue_path(), q)
+        return self.get_queue()
+
+    @staticmethod
+    def _enabled_from(q, start_idx):
+        """First enabled id at or after start_idx, wrapping round; None if none are enabled."""
+        items = q["items"]
+        for k in range(len(items)):
+            item = items[(start_idx + k) % len(items)]
+            if item["enabled"]:
+                return item["id"]
+        return None
+
+    @classmethod
+    def _resolve_next(cls, q):
+        ids = [i["id"] for i in q["items"]]
+        if not ids:
+            return None
+        return cls._enabled_from(q, ids.index(q["next"]) if q["next"] in ids else 0)
+
+    def next_in_queue(self):
+        """Id of the song the next button press should play, or None."""
+        with self._lock:
+            return self._resolve_next(self._load_queue(self._songs_by_id()))
+
+    def advance_queue(self, after_id):
+        """Point the queue at the enabled song after `after_id` (wrapping round)."""
+        with self._lock:
+            q = self._load_queue(self._songs_by_id())
+            ids = [i["id"] for i in q["items"]]
+            if after_id in ids:
+                nxt = self._enabled_from(q, ids.index(after_id) + 1)
+                q["next"] = nxt or after_id
+                _write_json(self._queue_path(), q)
 
     # ---------- songs ----------
     def _song_dir(self, song_id):

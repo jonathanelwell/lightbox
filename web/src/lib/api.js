@@ -54,6 +54,10 @@ export const api = {
   play: (songId) => req('POST', '/api/show/play', { song_id: songId }),
   stop: () => req('POST', '/api/show/stop', {}),
   lights: (channel, on) => req('POST', '/api/lights', { channel, on }),
+  getQueue: () => req('GET', '/api/queue'),
+  saveQueue: (order, enabled) => req('PUT', '/api/queue', { order, enabled }),
+  setQueueNext: (songId) => req('POST', '/api/queue/next', { song_id: songId }),
+  pressButton: () => req('POST', '/api/button', {}),
 };
 
 export function formatTime(sec, decimals = 0) {
