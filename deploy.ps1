@@ -75,4 +75,4 @@ if (-not $NoRestart) {
 }
 
 $ip = $PiHost -replace '^.*@', ''
-Write-Host "==> Done. Web UI: http://$ip/" -ForegroundColor Green
+Write-Host "==> Done. Web UI: http://${ip}:8080/" -ForegroundColor Green

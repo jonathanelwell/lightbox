@@ -5,7 +5,7 @@
 ## The Pi
 - Host `pi@10.85.125.40` (hostname `lightbox`), SSH key auth from this PC, passwordless `sudo`.
 - Raspbian 11 bullseye, **32-bit (armv7l)**, 1 GB RAM, Python 3.9. Claude Code cannot run on the Pi. Run everything from Windows and use `ssh` for remote commands. Keep Python code 3.9-compatible (no `match`, no `X | Y` type unions).
-- Code lives in `/srv/lightbox`, run as root by `lightbox.service` (`/usr/bin/python /srv/lightbox/lightbox.py`). Web UI on port 80.
+- Code lives in `/srv/lightbox`, run as root by `lightbox.service` (`/usr/bin/python /srv/lightbox/lightbox.py`). Web UI on port 8080 (Apache already uses port 80).
 - Data (songs, sequences, settings) lives in `/srv/lightbox/data` and is never touched by deploy.
 - Deps on the Pi: `paho-mqtt` (1.x API), `adafruit-blinka` (`board`, `digitalio`), `flask`, `waitress`, and `mpv` (apt). `.\deploy.ps1 -InstallDeps` installs the latter three.
 

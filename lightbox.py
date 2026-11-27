@@ -36,7 +36,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     data_dir = setting("data_dir", "/srv/lightbox/data" if ON_PI else os.path.join(HERE, "data"))
-    port = int(setting("web_port", 80 if ON_PI else 8080))
+    port = int(setting("web_port", 8080))
 
     relays = Relays()
     store = Store(data_dir)

@@ -8,8 +8,8 @@ mqtt_client_id = 'xmas_lightbox'
 mqtt_username = 'your-username'
 mqtt_password = 'your-password'
 
-# Web UI port (default 80 on the Pi, 8080 elsewhere).
-# web_port = 80
+# Web UI port (default 8080; port 80 is taken by Apache on the Pi).
+# web_port = 8080
 
 # Where songs, sequences and settings are stored.
 # data_dir = '/srv/lightbox/data'

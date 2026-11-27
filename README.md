@@ -5,7 +5,7 @@ Lights are switched through relays on GPIO pins. A web UI on the Pi manages a so
 an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT ON/OFF
 (e.g. from Home Assistant) still works.
 
-**Web UI:** http://10.85.125.40/
+**Web UI:** http://10.85.125.40:8080/
 
 ## Features
 
@@ -69,7 +69,7 @@ python -m venv .venv; .venv\Scripts\pip install flask waitress
 cd web; npm install; npm run dev          # http://localhost:5173 with hot reload, proxies /api to :8080
 ```
 
-To develop the UI against the real Pi instead, run `$env:LIGHTBOX_API='http://10.85.125.40'; npm run dev`.
+To develop the UI against the real Pi instead, run `$env:LIGHTBOX_API='http://10.85.125.40:8080'; npm run dev`.
 
 ### Running the tools
 
@@ -84,6 +84,6 @@ sudo systemctl start lightbox
 ## Pi setup notes
 
 - Python deps: `paho-mqtt`, `adafruit-blinka` (`board`, `digitalio`), `flask`, `waitress`. System: `mpv`.
-- Code lives in `/srv/lightbox` (owner `pi`), service runs as root. Web UI on port 80.
+- Code lives in `/srv/lightbox` (owner `pi`), service runs as root. Web UI on port 8080 (Apache already uses port 80).
 - Optional settings in `lightbox_config.py`: `web_port`, `data_dir`, `audio_device`. Run `mpv --audio-device=help` to list output devices.
 - Test audio output with `speaker-test -c2 -t wav` or `aplay -l`. If lights and music drift apart by a constant amount, adjust **Audio latency** in Settings.
