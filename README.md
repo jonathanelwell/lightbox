@@ -23,6 +23,8 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
   - Preview bulbs show which channels are on at the playhead. Autosaves.
 - **Play on lights:** the Pi plays the song through `mpv` and switches the relays in time with it.
+- **Master volume:** the slider in the header (and 🔊 to mute) sets the Pi's ALSA headphone mixer. It uses the
+  mapped scale, so the slider sounds even across its range. The level is saved and restored when the service starts.
 - **Settings:**
   - channel names
   - per-channel **turn-on lead** (ms): switches that relay on early to make up for lights that are slow to come on. It applies to ON edges only, at playback time, and the sequences aren't changed.
@@ -37,6 +39,7 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 | `app/hardware.py` | Relay channels (falls back to fake relays when not on a Pi). |
 | `app/player.py` | Show player: mpv playback plus relay scheduling synced to mpv's position. Button press logic. |
 | `app/button.py` | Show button input with software debounce. |
+| `app/volume.py` | Master volume through `amixer` (simulated when there's no ALSA). |
 | `app/store.py` | JSON file storage for songs, sequences, settings and the show queue. |
 | `app/web.py` | Flask REST API (`/api/...`) and static UI. |
 | `app/mqtt_bridge.py` | MQTT ON/OFF. ON/OFF stops any running show. |
@@ -102,5 +105,6 @@ sudo systemctl start lightbox
 
 - Python deps: `paho-mqtt`, `adafruit-blinka` (`board`, `digitalio`), `flask`, `waitress`. System: `mpv`.
 - Code lives in `/srv/lightbox` (owner `pi`), service runs as root. Web UI on port 8080 (Apache already uses port 80).
-- Optional settings in `lightbox_config.py`: `web_port`, `data_dir`, `audio_device`. Run `mpv --audio-device=help` to list output devices.
+- Optional settings in `lightbox_config.py`: `web_port`, `data_dir`, `audio_device`, and `mixer_card` / `mixer_control`
+  for the volume slider (default `Headphones` / `Headphone`). Run `mpv --audio-device=help` to list output devices, and `amixer -c Headphones scontrols` to list mixer controls.
 - Test audio output with `speaker-test -c2 -t wav` or `aplay -l`. If lights and music drift apart by a constant amount, adjust **Audio latency** in Settings.

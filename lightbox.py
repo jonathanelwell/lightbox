@@ -17,6 +17,7 @@ from app.button import start_button  # noqa: E402
 from app.hardware import Relays  # noqa: E402
 from app.player import ShowPlayer  # noqa: E402
 from app.store import Store  # noqa: E402
+from app.volume import Volume  # noqa: E402
 from app.web import create_app  # noqa: E402
 
 # Settings live in lightbox_config.py, which stays on the Pi and is not committed.
@@ -45,7 +46,18 @@ def main():
     mqtt_bridge.start(config, relays, player)
     # Show button: BCM 26 = physical pin 37 (labelled "GPIO 25" on WiringPi pinouts).
     start_button(setting("button_pin", "D26"), player.button_press)
-    app = create_app(store, relays, player)
+
+    # Master volume on the headphone jack's ALSA mixer; restore the saved level.
+    volume = Volume(setting("mixer_card", "Headphones"), setting("mixer_control", "Headphone"))
+    saved = store.get_settings()["volume"]
+    if saved is not None:
+        try:
+            volume.set(saved)
+            logging.getLogger(__name__).info("volume restored to %d%%", saved)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("couldn't restore volume: %s", exc)
+
+    app = create_app(store, relays, player, volume)
 
     from waitress import serve
     logging.getLogger(__name__).info("web UI on port %d, data in %s", port, data_dir)

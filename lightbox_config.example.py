@@ -22,3 +22,8 @@ mqtt_password = 'your-password'
 #   mpv --audio-device=help
 # None uses the system default.
 # audio_device = None
+
+
+# ALSA mixer used by the volume slider. List controls with: amixer -c Headphones scontrols
+# mixer_card = 'Headphones'
+# mixer_control = 'Headphone'

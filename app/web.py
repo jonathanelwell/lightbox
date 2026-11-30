@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import subprocess
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
@@ -15,7 +16,7 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 
 
-def create_app(store, relays, player):
+def create_app(store, relays, player, volume=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
@@ -45,6 +46,28 @@ def create_app(store, relays, player):
     @app.put("/api/settings")
     def put_settings():
         return jsonify(store.update_settings(body()))
+
+    # ---------- master volume ----------
+    @app.get("/api/volume")
+    def get_volume():
+        if volume is None:
+            return jsonify(volume=None, simulated=True)
+        return jsonify(volume.status())
+
+    @app.put("/api/volume")
+    def put_volume():
+        if volume is None:
+            raise Invalid("volume control not available")
+        level = body().get("volume")
+        if not isinstance(level, (int, float)) or isinstance(level, bool) or not 0 <= level <= 100:
+            raise Invalid("volume must be between 0 and 100")
+        try:
+            level = volume.set(level)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.warning("setting volume failed: %s", exc)
+            return jsonify(error="couldn't set the mixer volume"), 500
+        store.update_settings({"volume": level})
+        return jsonify(volume.status())
 
     # ---------- songs ----------
     @app.get("/api/songs")

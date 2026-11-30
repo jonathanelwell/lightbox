@@ -5,6 +5,7 @@
   import Library from './routes/Library.svelte';
   import Editor from './routes/Editor.svelte';
   import Settings from './routes/Settings.svelte';
+  import VolumeControl from './lib/VolumeControl.svelte';
 
   function parseRoute() {
     const h = location.hash.replace(/^#/, '') || '/';
@@ -44,6 +45,7 @@
       </span>
       <button class="danger" onclick={stopShow}>■ Stop</button>
     {/if}
+    <VolumeControl />
   </div>
 </header>
 

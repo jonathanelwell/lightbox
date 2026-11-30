@@ -58,6 +58,8 @@ export const api = {
   saveQueue: (order, enabled) => req('PUT', '/api/queue', { order, enabled }),
   setQueueNext: (songId) => req('POST', '/api/queue/next', { song_id: songId }),
   pressButton: () => req('POST', '/api/button', {}),
+  getVolume: () => req('GET', '/api/volume'),
+  setVolume: (volume) => req('PUT', '/api/volume', { volume }),
 };
 
 export function formatTime(sec, decimals = 0) {

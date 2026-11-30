@@ -18,6 +18,8 @@ DEFAULT_SETTINGS = {
     # Per-channel lead time: positive = switch the relay ON this many ms early, to make up
     # for lights that are slow to come on. Off edges are not moved.
     "channel_offsets_ms": {str(ch): 0 for ch in range(1, CHANNEL_COUNT + 1)},
+    # Master output volume 0-100, applied to the ALSA mixer at startup. None = leave it alone.
+    "volume": None,
 }
 MAX_CHANNEL_OFFSET_MS = 2000
 
@@ -135,6 +137,9 @@ class Store:
             settings["channel_offsets_ms"].update(
                 {k: v for k, v in offsets.items()
                  if k in settings["channel_offsets_ms"] and isinstance(v, (int, float))})
+        vol = stored.get("volume")
+        if isinstance(vol, int) and not isinstance(vol, bool) and 0 <= vol <= 100:
+            settings["volume"] = vol
         return settings
 
     def update_settings(self, patch):
@@ -174,6 +179,12 @@ class Store:
                         raise Invalid("channel offsets must be between -%d and %d ms"
                                       % (MAX_CHANNEL_OFFSET_MS, MAX_CHANNEL_OFFSET_MS))
                     settings["channel_offsets_ms"][key] = int(off)
+            if "volume" in patch:
+                vol = patch["volume"]
+                if vol is not None and (not isinstance(vol, (int, float)) or isinstance(vol, bool)
+                                        or not 0 <= vol <= 100):
+                    raise Invalid("volume must be between 0 and 100")
+                settings["volume"] = None if vol is None else int(round(vol))
             _write_json(self._settings_path(), settings)
             return settings
 
