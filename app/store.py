@@ -15,7 +15,11 @@ DEFAULT_SETTINGS = {
     "channels": {str(ch): "Channel %d" % ch for ch in range(1, CHANNEL_COUNT + 1)},
     "audio_latency_ms": 0,
     "button_lockout_s": 10,
+    # Per-channel lead time: positive = switch the relay ON this many ms early, to make up
+    # for lights that are slow to come on. Off edges are not moved.
+    "channel_offsets_ms": {str(ch): 0 for ch in range(1, CHANNEL_COUNT + 1)},
 }
+MAX_CHANNEL_OFFSET_MS = 2000
 
 MAX_NAME_LEN = 40
 MAX_TITLE_LEN = 120
@@ -126,6 +130,11 @@ class Store:
         for key in ("audio_latency_ms", "button_lockout_s"):
             if isinstance(stored.get(key), (int, float)):
                 settings[key] = stored[key]
+        offsets = stored.get("channel_offsets_ms")
+        if isinstance(offsets, dict):
+            settings["channel_offsets_ms"].update(
+                {k: v for k, v in offsets.items()
+                 if k in settings["channel_offsets_ms"] and isinstance(v, (int, float))})
         return settings
 
     def update_settings(self, patch):
@@ -153,6 +162,18 @@ class Store:
                 if not isinstance(lock, (int, float)) or not 0 <= lock <= 600:
                     raise Invalid("button_lockout_s must be between 0 and 600")
                 settings["button_lockout_s"] = lock
+            if "channel_offsets_ms" in patch:
+                offsets = patch["channel_offsets_ms"]
+                if not isinstance(offsets, dict):
+                    raise Invalid("channel_offsets_ms must be an object")
+                for key, off in offsets.items():
+                    if key not in settings["channel_offsets_ms"]:
+                        raise Invalid("unknown channel %r" % key)
+                    if (not isinstance(off, (int, float)) or isinstance(off, bool)
+                            or not -MAX_CHANNEL_OFFSET_MS <= off <= MAX_CHANNEL_OFFSET_MS):
+                        raise Invalid("channel offsets must be between -%d and %d ms"
+                                      % (MAX_CHANNEL_OFFSET_MS, MAX_CHANNEL_OFFSET_MS))
+                    settings["channel_offsets_ms"][key] = int(off)
             _write_json(self._settings_path(), settings)
             return settings
 

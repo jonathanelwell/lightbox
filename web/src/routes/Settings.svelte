@@ -2,6 +2,7 @@
   import { app, CHANNELS, COLORS, saveSettings, setLights } from '../lib/state.svelte.js';
 
   let names = $state({});
+  let offsets = $state({});
   let latency = $state(0);
   let lockout = $state(10);
   let initialised = false;
@@ -13,6 +14,7 @@
     if (app.settings && !initialised) {
       initialised = true;
       names = { ...app.settings.channels };
+      offsets = { ...app.settings.channel_offsets_ms };
       latency = app.settings.audio_latency_ms;
       lockout = app.settings.button_lockout_s;
     }
@@ -25,10 +27,13 @@
     try {
       await saveSettings({
         channels: names,
+        channel_offsets_ms: Object.fromEntries(
+          CHANNELS.map((ch) => [String(ch), Math.round(Number(offsets[String(ch)]) || 0)])),
         audio_latency_ms: Number(latency) || 0,
         button_lockout_s: Math.max(0, Number(lockout) || 0),
       });
       names = { ...app.settings.channels };
+      offsets = { ...app.settings.channel_offsets_ms };
       message = 'Saved';
     } catch (e) {
       message = 'Save failed: ' + e.message;
@@ -52,16 +57,23 @@
   <p class="muted">Loading…</p>
 {:else}
   <form class="card" onsubmit={save}>
-    <h2>Channel names</h2>
-    <div class="names">
+    <h2>Channels</h2>
+    <div class="channels">
+      <span></span><span class="muted small">Name</span><span class="muted small">Turn-on lead</span>
       {#each CHANNELS as ch}
-        <label>
-          <span class="swatch" style:background={COLORS[ch - 1]}></span>
-          <span class="muted">{ch}</span>
-          <input bind:value={names[String(ch)]} maxlength="40" required />
+        <span class="ch"><span class="swatch" style:background={COLORS[ch - 1]}></span><span class="muted">{ch}</span></span>
+        <input bind:value={names[String(ch)]} maxlength="40" required aria-label="Channel {ch} name" />
+        <label class="lead">
+          <input type="number" min="-2000" max="2000" step="10" bind:value={offsets[String(ch)]}
+                 aria-label="Channel {ch} turn-on lead" /> ms
         </label>
       {/each}
     </div>
+    <p class="muted small">
+      Turn-on lead switches a channel's relay on this many milliseconds early during shows, for lights that are
+      slow to come on. It moves every ON edge for that channel, but not the OFF edges, and the sequences themselves
+      aren't changed. The editor preview shows the timing as designed.
+    </p>
 
     <h2>Audio latency</h2>
     <label class="latency">
@@ -109,9 +121,11 @@
   .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; max-width: 760px; }
   h2 { font-size: 15px; margin: 4px 0 12px; }
   h2:not(:first-child) { margin-top: 22px; }
-  .names { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 16px; }
-  .names label { display: flex; align-items: center; gap: 8px; }
-  .names input { flex: 1; min-width: 0; }
+  .channels { display: grid; grid-template-columns: auto minmax(0, 320px) auto; gap: 8px 14px; align-items: center;
+              justify-content: start; }
+  .ch { display: flex; align-items: center; gap: 8px; }
+  .lead { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .lead input { width: 80px; }
   .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
   .latency input { width: 90px; }
   .small { font-size: 12px; }

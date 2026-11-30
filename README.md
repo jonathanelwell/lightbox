@@ -23,7 +23,11 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
   - Preview bulbs show which channels are on at the playhead. Autosaves.
 - **Play on lights:** the Pi plays the song through `mpv` and switches the relays in time with it.
-- **Settings:** channel names, audio latency compensation and manual relay test switches.
+- **Settings:**
+  - channel names
+  - per-channel **turn-on lead** (ms): switches that relay on early to make up for lights that are slow to come on. It applies to ON edges only, at playback time, and the sequences aren't changed.
+  - audio latency compensation
+  - manual relay test switches
 
 ## Layout
 

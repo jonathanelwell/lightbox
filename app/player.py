@@ -27,12 +27,27 @@ HARD_RESYNC = 0.05      # snap to mpv's clock if we drift further than this (s)
 IPC_SOCKET = "/tmp/lightbox-mpv.sock"
 
 
-def compile_sequence(sequence):
-    """-> {channel: (starts, ends)} with times in seconds, sorted, non-overlapping."""
+def compile_sequence(sequence, offsets_ms=None):
+    """-> {channel: (starts, ends)} with times in seconds, sorted, non-overlapping.
+
+    offsets_ms: {"1": ms, ...} per-channel lead. Each ON edge moves this much earlier
+    (OFF edges stay put). Blocks that now overlap are merged, and blocks a negative
+    offset shrinks to nothing are dropped.
+    """
+    offsets_ms = offsets_ms or {}
     compiled = {}
     for ch in range(1, CHANNEL_COUNT + 1):
-        intervals = sorted(sequence.get("channels", {}).get(str(ch), []))
-        compiled[ch] = ([s / 1000.0 for s, _ in intervals], [e / 1000.0 for _, e in intervals])
+        lead = offsets_ms.get(str(ch), 0) / 1000.0
+        merged = []
+        for s, e in sorted(sequence.get("channels", {}).get(str(ch), [])):
+            s, e = s / 1000.0 - lead, e / 1000.0
+            if s >= e:
+                continue
+            if merged and s <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], e)
+            else:
+                merged.append([s, e])
+        compiled[ch] = ([s for s, _ in merged], [e for _, e in merged])
     return compiled
 
 
@@ -107,7 +122,9 @@ class ShowPlayer:
         song = self.store.get_song(song_id)          # raises NotFound
         sequence = self.store.get_sequence(song_id)
         audio = self.store.audio_path(song_id)
-        latency = self.store.get_settings()["audio_latency_ms"] / 1000.0
+        settings = self.store.get_settings()
+        latency = settings["audio_latency_ms"] / 1000.0
+        compiled = compile_sequence(sequence, settings["channel_offsets_ms"])
         if source == "queue":
             self.store.advance_queue(song_id)
         with self._lock:
@@ -120,7 +137,7 @@ class ShowPlayer:
             }
             self._thread = threading.Thread(
                 target=self._run, name="show",
-                args=(song, compile_sequence(sequence), audio, latency, self._stop),
+                args=(song, compiled, audio, latency, self._stop),
                 daemon=True)
             self._thread.start()
         log.info("show started: %s", song["title"])

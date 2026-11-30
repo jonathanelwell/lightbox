@@ -17,6 +17,7 @@
   - Playing after the lockout: stop the show.
 - `app/button.py` polls the button pin (default `D26` = physical pin 37, active-low) with a 30 ms debounce. `POST /api/button` simulates a press.
 - The queue (order, enabled flags, next pointer) is in `data/queue.json` (`Store.get_queue` / `set_queue` / `next_in_queue` / `advance_queue`).
+- Per-channel turn-on lead (`settings.channel_offsets_ms`, positive = earlier) is applied in `player.compile_sequence`. Only ON edges move, overlapping blocks merge, and stored sequences and the editor preview are unaffected.
 - The show player syncs relays to mpv's `time-pos` over the JSON IPC socket. Without mpv (Windows) it runs on the monotonic clock with lights only.
 - Waveform peaks are computed in the browser at upload time (`web/src/lib/peaks.js`), so the Pi never decodes audio.
 - Frontend: Svelte 5 + Vite in `web/`, built to `web/dist` (git-ignored). The editor timeline is a canvas (`web/src/lib/timeline.js` draws it, and `web/src/routes/Editor.svelte` handles interaction).
