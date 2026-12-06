@@ -1,3 +1,9 @@
+<script module>
+  // Copied sequence section, shared by every editor instance so you can paste into another song.
+  // { len, ch0, ch1, items: [{ ch, s, e }] relative to the start, overwrite }
+  let clipboard = null;
+</script>
+
 <script>
   import { onMount, onDestroy, tick } from 'svelte';
   import { api, formatTime } from '../lib/api.js';
@@ -30,12 +36,17 @@
   let canUndo = $state(false);
   let canRedo = $state(false);
   let tapOffsetMs = $state(loadTapOffset());
+  let regionInfo = $state(null);   // reactive copy of `region` for the toolbar
+  let hasClip = $state(!!clipboard);
+  let clipMsg = $state('');
+  let clipMsgTimer;
 
   // ---------- non-reactive editor model (redrawn explicitly) ----------
   let peaks = null;
   let blocks = [];             // { id, ch, s, e } in seconds
   let nextId = 1;
   let selected = new Set();
+  let region = null;           // highlighted section { a, b, ch0, ch1 }: seconds, channel range
   const pending = {};          // live recording: ch -> start (s)
   let undoStack = [];
   let redoStack = [];
@@ -176,6 +187,7 @@
   function restore(snapshot) {
     blocks = snapshot.map(([ch, s, e]) => ({ id: nextId++, ch, s, e }));
     setSelection([]);
+    setRegion(null);
   }
   function undo() {
     if (!undoStack.length) return;
@@ -223,7 +235,122 @@
     requestDraw();
   }
 
+  // ---------- region selection & clipboard ----------
+  function setRegion(r) {
+    region = r;
+    regionInfo = r ? { ...r } : null;
+    requestDraw();
+  }
+
+  /** Cut every block in channels ch0..ch1 at a and b and drop the parts in between. */
+  function clearRange(a, b, ch0, ch1) {
+    const out = [];
+    for (const bl of blocks) {
+      if (bl.ch < ch0 || bl.ch > ch1 || bl.e <= a || bl.s >= b) { out.push(bl); continue; }
+      if (bl.s < a) out.push({ id: nextId++, ch: bl.ch, s: bl.s, e: a });
+      if (bl.e > b) out.push({ id: nextId++, ch: bl.ch, s: b, e: bl.e });
+    }
+    blocks = out;
+  }
+
+  /** The highlighted region (clipped to its edges), or else the selected blocks, as a clip. */
+  function makeClip() {
+    if (region) {
+      const { a, b, ch0, ch1 } = region;
+      const items = blocks
+        .filter((bl) => bl.ch >= ch0 && bl.ch <= ch1 && bl.e > a && bl.s < b)
+        .map((bl) => ({ ch: bl.ch, s: Math.max(bl.s, a) - a, e: Math.min(bl.e, b) - a }));
+      return { len: b - a, ch0, ch1, items, overwrite: true };
+    }
+    const sel = blocks.filter((bl) => selected.has(bl.id));
+    if (!sel.length) return null;
+    const a = Math.min(...sel.map((bl) => bl.s));
+    const b = Math.max(...sel.map((bl) => bl.e));
+    return {
+      len: b - a,
+      ch0: Math.min(...sel.map((bl) => bl.ch)),
+      ch1: Math.max(...sel.map((bl) => bl.ch)),
+      items: sel.map((bl) => ({ ch: bl.ch, s: bl.s - a, e: bl.e - a })),
+      overwrite: false,
+    };
+  }
+
+  function flash(msg) {
+    clipMsg = msg;
+    clearTimeout(clipMsgTimer);
+    clipMsgTimer = setTimeout(() => (clipMsg = ''), 2500);
+  }
+
+  const describe = (clip) =>
+    `${clip.items.length} block${clip.items.length === 1 ? '' : 's'}, ${clip.len.toFixed(2)} s`;
+
+  function copy() {
+    const clip = makeClip();
+    if (!clip) return false;
+    clipboard = clip;
+    hasClip = true;
+    flash(`Copied ${describe(clip)}`);
+    return true;
+  }
+
+  function cut() {
+    if (!copy()) return;
+    if (region) clearRegion();
+    else deleteSelected();
+    flash(`Cut ${describe(clipboard)}`);
+  }
+
+  /** Delete what's inside the highlighted region, trimming blocks that cross its edges. */
+  function clearRegion() {
+    if (!region) return;
+    pushUndo();
+    clearRange(region.a, region.b, region.ch0, region.ch1);
+    setSelection([]);
+    normalize();
+    changed();
+  }
+
+  /** Paste a clip starting at time `at`. A region clip replaces what was there; blocks merge in. */
+  function pasteClip(clip, at) {
+    if (!clip) return false;
+    const p = clampT(snap(at));
+    if (p >= duration) { flash('Nothing pasted: the paste point is at the end of the song'); return false; }
+    pushUndo();
+    if (clip.overwrite) clearRange(p, p + clip.len, clip.ch0, clip.ch1);
+    const ids = [];
+    for (const it of clip.items) {
+      const b = { id: nextId++, ch: it.ch, s: p + it.s, e: p + it.e };
+      blocks.push(b);
+      ids.push(b.id);
+    }
+    selected = new Set(ids);
+    normalize();
+    if (clip.overwrite) {
+      setSelection([]);
+      setRegion({ a: p, b: Math.min(duration, p + clip.len), ch0: clip.ch0, ch1: clip.ch1 });
+    } else {
+      setRegion(null);
+    }
+    changed();
+    return true;
+  }
+
+  function paste() {
+    if (!clipboard || !pasteClip(clipboard, currentTime)) return;
+    flash(`Pasted ${describe(clipboard)} at ${formatTime(clampT(snap(currentTime)), 2)}`);
+  }
+
+  /** Paste a copy of the region (or selected blocks) straight after itself. */
+  function duplicate() {
+    const clip = makeClip();
+    if (!clip) return;
+    const end = region ? region.b : clip.len + Math.min(...blocks.filter((bl) => selected.has(bl.id)).map((bl) => bl.s));
+    if (!pasteClip(clip, end)) return;
+    flash(`Duplicated ${describe(clip)}`);
+  }
+
   function deleteSelected() {
+    if (region) { clearRegion(); return; }
     if (!selected.size) return;
     pushUndo();
     blocks = blocks.filter((b) => !selected.has(b.id));
@@ -292,6 +419,7 @@
       peaks,
       blocks,
       selected,
+      region,
       pending,
       playhead: currentTime,
       grid: validBpm() ? { bpm, offset: beatOffset || 0, sub: subdivision } : null,
@@ -423,9 +551,15 @@
     if (mod && k.toLowerCase() === 's') { ev.preventDefault(); save(); return; }
     if (mod && k.toLowerCase() === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
     if (mod && k.toLowerCase() === 'y') { ev.preventDefault(); redo(); return; }
-    if (mod && k.toLowerCase() === 'a') { ev.preventDefault(); setSelection(blocks.map((b) => b.id)); return; }
+    if (mod && k.toLowerCase() === 'a') {
+      ev.preventDefault(); setRegion(null); setSelection(blocks.map((b) => b.id)); return;
+    }
+    if (mod && k.toLowerCase() === 'c') { ev.preventDefault(); copy(); return; }
+    if (mod && k.toLowerCase() === 'x') { ev.preventDefault(); cut(); return; }
+    if (mod && k.toLowerCase() === 'v') { ev.preventDefault(); paste(); return; }
+    if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); duplicate(); return; }
     if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); deleteSelected(); return; }
-    if (k === 'Escape') { setSelection([]); return; }
+    if (k === 'Escape') { setSelection([]); setRegion(null); return; }
     if (k === 'Home') { seek(0); return; }
     if (/^[1-8]$/.test(k) && !mod && !ev.altKey) {
       ev.preventDefault();
@@ -470,12 +604,21 @@
     const p = pointerPos(ev);
     const ch = TL.laneAt(p.y);
     if (!ch) {
-      drag = { mode: 'seek' };
-      seek(p.t);
+      if (p.y < TL.RULER_H) {                 // ruler: click/drag to scrub
+        drag = { mode: 'seek' };
+        seek(p.t);
+      } else {                                // waveform: drag to highlight a section on every channel
+        drag = { mode: 'region', x0: p.x, t0: snap(p.t, ev), lane0: 0, moved: false };
+      }
       return;
     }
     const base = { x0: p.x, moved: false, snapshot: serialize() };
     const hit = hitTest(ch, p.x);
+    if (!hit?.edge && !hit && ev.shiftKey) {  // Shift+drag in the lanes: box over a time range × channels
+      drag = { mode: 'region', x0: p.x, t0: snap(p.t, ev), lane0: ch, moved: false };
+      return;
+    }
+    setRegion(null);
     if (hit?.edge) {
       setSelection([hit.block.id]);
       drag = { ...base, mode: 'resize', edge: hit.edge, b: hit.block };
@@ -503,10 +646,26 @@
     if (!drag) {
       const ch = TL.laneAt(p.y);
       const hit = ch && hitTest(ch, p.x);
-      canvas.style.cursor = !ch ? 'text' : hit?.edge ? 'ew-resize' : hit ? 'grab' : 'crosshair';
+      canvas.style.cursor = !ch ? (p.y < TL.RULER_H ? 'pointer' : 'text') : hit?.edge ? 'ew-resize' : hit ? 'grab' : 'crosshair';
       return;
     }
     if (drag.mode === 'seek') { seek(p.t); return; }
+    if (drag.mode === 'region') {
+      if (!drag.moved) {
+        if (Math.abs(p.x - drag.x0) < 3) return;
+        drag.moved = true;
+        setSelection([]);
+      }
+      const t = snap(p.t, ev);
+      const lane = TL.laneClamped(p.y);
+      setRegion({
+        a: clampT(Math.min(drag.t0, t)),
+        b: clampT(Math.max(drag.t0, t)),
+        ch0: drag.lane0 ? Math.min(drag.lane0, lane) : 1,
+        ch1: drag.lane0 ? Math.max(drag.lane0, lane) : CHANNELS.length,
+      });
+      return;
+    }
     if (!drag.moved) {
       if (Math.abs(p.x - drag.x0) < 3) return;
       drag.moved = true;
@@ -541,7 +700,17 @@
     requestDraw();
   }
 
-  function onPointerUp() {
+  function onPointerUp(ev) {
+    if (drag?.mode === 'region') {
+      if (!drag.moved) {
+        setRegion(null);                      // a plain click: drop the highlight
+        if (!drag.lane0) seek(pointerPos(ev).t);
+      } else if (region && region.b - region.a < MIN_BLOCK) {
+        setRegion(null);
+      }
+      drag = null;
+      return;
+    }
     if (drag && drag.mode !== 'seek' && drag.moved) {
       normalize();
       changed();
@@ -627,7 +796,26 @@
       <div class="group">
         <button onclick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
         <button onclick={redo} disabled={!canRedo} title="Redo (Ctrl+Shift+Z)">↷</button>
-        <button onclick={deleteSelected} disabled={!selCount} title="Delete selected (Del)">Delete {selCount || ''}</button>
+        <button onclick={deleteSelected} disabled={!selCount && !regionInfo}
+                title={regionInfo ? 'Clear the highlighted section (Del)' : 'Delete selected (Del)'}>
+          {regionInfo ? 'Clear' : `Delete ${selCount || ''}`}
+        </button>
+      </div>
+
+      <div class="group">
+        <button onclick={copy} disabled={!selCount && !regionInfo} title="Copy the highlighted section or selected blocks (Ctrl+C)">Copy</button>
+        <button onclick={cut} disabled={!selCount && !regionInfo} title="Cut (Ctrl+X)">Cut</button>
+        <button onclick={paste} disabled={!hasClip} title="Paste at the playhead (Ctrl+V)">Paste</button>
+        <button onclick={duplicate} disabled={!selCount && !regionInfo} title="Paste a copy straight after (Ctrl+D)">Duplicate</button>
+        {#if clipMsg}
+          <span class="muted">{clipMsg}</span>
+        {:else if regionInfo}
+          <span class="muted region-info">
+            {formatTime(regionInfo.a, 2)}–{formatTime(regionInfo.b, 2)} ·
+            {regionInfo.ch0 === 1 && regionInfo.ch1 === CHANNELS.length ? 'all channels'
+              : regionInfo.ch0 === regionInfo.ch1 ? channelName(regionInfo.ch0) : `ch ${regionInfo.ch0}–${regionInfo.ch1}`}
+          </span>
+        {/if}
       </div>
 
       <div class="group right">
@@ -675,7 +863,11 @@
     <p class="help muted">
       Drag in a lane to add a block · drag a block to move, its edges to resize · Shift-click to multi-select ·
       right-click or Del to delete · Ctrl+wheel to zoom · Space to play/pause ·
-      Record: while playing, hold keys 1–8 to switch channels on.
+      Record: while playing, hold keys 1–8 to switch channels on.<br />
+      Highlight a section: drag across the waveform (all channels) or Shift+drag in the lanes (some channels) ·
+      Ctrl+C / Ctrl+X copy or cut it · click the ruler to put the playhead where it should go, then Ctrl+V to paste
+      (a pasted section replaces what was there) · Ctrl+D duplicates it straight after · Del clears it · Esc
+      drops the highlight. Copies can be pasted into another song.
     </p>
   </div>
 {/if}
@@ -694,6 +886,7 @@
   .group label { display: flex; gap: 5px; align-items: center; color: var(--muted); }
   .num { width: 64px; }
   .time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; margin-left: 4px; }
+  .region-info { font-variant-numeric: tabular-nums; }
   .rec.active { background: #b3261e; border-color: #e5483f; color: #fff; }
 
   .timeline { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }

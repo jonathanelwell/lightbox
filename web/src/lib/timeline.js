@@ -24,6 +24,9 @@ const C = {
   bar: 'rgba(255,255,255,0.2)',
   playhead: '#ffffff',
   selected: '#ffffff',
+  region: 'rgba(110,160,255,0.16)',
+  regionTime: 'rgba(110,160,255,0.10)',
+  regionEdge: 'rgba(140,180,255,0.9)',
 };
 
 /** Lane (channel 1-8) under canvas y, or 0 for the ruler/waveform area. */
@@ -31,6 +34,12 @@ export function laneAt(y) {
   if (y < LANES_TOP) return 0;
   const ch = Math.floor((y - LANES_TOP) / LANE_H) + 1;
   return ch <= CHANNEL_COUNT ? ch : 0;
+}
+
+/** Nearest lane (1-8) to canvas y, clamped, for drags that leave the lanes. */
+export function laneClamped(y) {
+  const ch = Math.floor((y - LANES_TOP) / LANE_H) + 1;
+  return Math.max(1, Math.min(CHANNEL_COUNT, ch));
 }
 
 const TICK_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
@@ -45,11 +54,12 @@ function label(t, step) {
 
 /**
  * view:  { width, scroll, pps }
- * model: { duration, peaks, blocks, selected:Set, pending:{ch:startSec}, playhead, grid:{bpm,offset,sub}|null }
+ * model: { duration, peaks, blocks, selected:Set, region:{a,b,ch0,ch1}|null, pending:{ch:startSec},
+ *          playhead, grid:{bpm,offset,sub}|null }
  */
 export function draw(ctx, view, model) {
   const { width, scroll, pps } = view;
-  const { duration, peaks, blocks, selected, pending, playhead, grid } = model;
+  const { duration, peaks, blocks, selected, region, pending, playhead, grid } = model;
   const t0 = scroll / pps;
   const t1 = (scroll + width) / pps;
   const X = (t) => t * pps - scroll;
@@ -151,6 +161,25 @@ export function draw(ctx, view, model) {
   };
   for (const b of blocks) drawBlock(b.ch, b.s, b.e, selected.has(b.id), 0.85);
   for (const ch in pending) drawBlock(+ch, pending[ch], Math.max(pending[ch], playhead), false, 0.5);
+
+  // Highlighted section: tint its time span in the ruler and waveform, and box its channels.
+  if (region && region.b > region.a) {
+    const xa = X(region.a);
+    const xb = X(region.b);
+    if (xb >= 0 && xa <= width) {
+      const yTop = LANES_TOP + (region.ch0 - 1) * LANE_H;
+      const yBot = LANES_TOP + region.ch1 * LANE_H;
+      ctx.fillStyle = C.regionTime;
+      ctx.fillRect(xa, 0, xb - xa, LANES_TOP);
+      ctx.fillStyle = C.region;
+      ctx.fillRect(xa, yTop, xb - xa, yBot - yTop);
+      ctx.strokeStyle = C.regionEdge;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(xa) + 0.5, yTop + 0.5, Math.max(1, Math.round(xb - xa) - 1), yBot - yTop - 1);
+      ctx.fillStyle = C.regionEdge;
+      ctx.fillRect(xa, RULER_H - 3, xb - xa, 3);
+    }
+  }
 
   // Past the end of the song
   const endX = X(duration);

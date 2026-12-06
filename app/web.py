@@ -159,8 +159,10 @@ def create_app(store, relays, player, volume=None):
         on = data.get("on")
         if not isinstance(on, bool):
             raise Invalid("'on' must be true or false")
-        player.stop()
         channel = data.get("channel")
+        # All on/off decides every light itself; a single-channel toggle starts from the
+        # after-show state.
+        player.stop(end_state=channel is not None)
         if channel is None:
             relays.set_all(on)
         elif isinstance(channel, int) and 1 <= channel <= CHANNEL_COUNT:

@@ -14,11 +14,17 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 - **Show button** (physical pin 37 / BCM 26):
   - A press while idle plays the "Up next" song, and the queue moves on to the following one. It loops back to the top after the last song.
   - While a show plays, presses are ignored for the **lockout** (Settings, default 10 s). After that, a press stops the show, and the next press plays the next song.
+  - **Quiet hours** (Settings, off by default): between the set times the button can't start a show, but it can
+    still stop one. Windows like 22:00–07:00 run past midnight. Uses the Pi's local clock and timezone.
   - "Simulate button press" on the Queue page does the same thing.
   - Manual "Play on lights" doesn't move the queue, and Stop in the web UI always works.
 - **Sequence editor:** waveform, time ruler and 8 channel lanes.
   - Drag in a lane to add an ON block. Drag blocks to move them and their edges to resize. Shift-click to multi-select. Right-click or Del to delete.
   - Ctrl+Z and Ctrl+Shift+Z undo and redo.
+  - **Copy/paste sections:** drag across the waveform to highlight a time span on all channels, or Shift+drag in the
+    lanes to highlight some channels. Ctrl+C / Ctrl+X copy or cut it, and Ctrl+V pastes at the playhead (click the ruler
+    to place it). A pasted section replaces what was there. Ctrl+D duplicates it straight after, and Del clears it.
+    Selected blocks can be copied too, and they merge in when pasted. The clipboard works across songs.
   - **Beat grid:** BPM (or tap tempo), beat-1 offset and a 1/4–1/32 grid with snapping. Hold Alt to bypass snapping.
   - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
   - Preview bulbs show which channels are on at the playhead. Autosaves.
@@ -29,6 +35,8 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - channel names
   - per-channel **turn-on lead** (ms): switches that relay on early to make up for lights that are slow to come on. It applies to ON edges only, at playback time, and the sequences aren't changed.
   - audio latency compensation
+  - **lights after a show** (finished, or stopped with the button or UI Stop): back to how they were before the
+    show, all on, or all off (the default). MQTT ON/OFF and All on / All off set the lights directly instead.
   - manual relay test switches
 
 ## Layout

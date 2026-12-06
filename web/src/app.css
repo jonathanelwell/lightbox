@@ -40,6 +40,8 @@ button.danger-text { color: #ff8a84; }
 button.link { background: none; border: none; padding: 0; color: #7fb0ff; text-decoration: underline; font-size: inherit; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid #3d6fd6; outline-offset: 1px; }
 input[type='checkbox'] { padding: 0; }
+/* Sliders draw their own track: no box padding, or the thumb stops short of the ends. */
+input[type='range'] { padding: 0; margin: 0; border: none; background: transparent; }
 
 .muted { color: var(--muted); }
 .error { color: #ff8a84; }

@@ -8,6 +8,7 @@ lights only.
 """
 
 import bisect
+import datetime
 import json
 import logging
 import os
@@ -49,6 +50,24 @@ def compile_sequence(sequence, offsets_ms=None):
                 merged.append([s, e])
         compiled[ch] = ([s for s, _ in merged], [e for _, e in merged])
     return compiled
+
+
+def in_quiet_hours(quiet, now):
+    """True if datetime `now` (local time) falls inside the quiet-hours window.
+
+    The window includes start and excludes end; an end before start runs past midnight.
+    """
+    if not quiet.get("enabled"):
+        return False
+    def minutes(hhmm):
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+    start, end, t = minutes(quiet["start"]), minutes(quiet["end"]), now.hour * 60 + now.minute
+    if start < end:
+        return start <= t < end
+    if start > end:
+        return t >= start or t < end
+    return False
 
 
 def states_at(compiled, t):
@@ -114,6 +133,7 @@ class ShowPlayer:
         self._stop = threading.Event()
         self._status = {"playing": False}
         self._started = 0.0                     # monotonic time the current show started
+        self._show = None                       # context of the current show (see play)
         self._button_lock = threading.Lock()
 
     # ---------- public API ----------
@@ -128,8 +148,13 @@ class ShowPlayer:
         if source == "queue":
             self.store.advance_queue(song_id)
         with self._lock:
-            self._stop_locked()
+            replacing = self._thread is not None and self._thread.is_alive()
+            # "Previous state" means the lights before the first of back-to-back shows,
+            # not the mid-show state of the one being replaced.
+            before = self._show["before"] if replacing and self._show else self.relays.state()
+            self._stop_locked(end_state=False)      # no end-state flash between shows
             self._stop = threading.Event()
+            self._show = {"before": before, "end_state": True}
             self._started = time.monotonic()
             self._status = {
                 "playing": True, "song_id": song_id, "title": song["title"],
@@ -137,19 +162,22 @@ class ShowPlayer:
             }
             self._thread = threading.Thread(
                 target=self._run, name="show",
-                args=(song, compiled, audio, latency, self._stop),
+                args=(song, compiled, audio, latency, self._stop, self._show),
                 daemon=True)
             self._thread.start()
         log.info("show started: %s", song["title"])
 
-    def stop(self):
+    def stop(self, end_state=True):
+        """Stop the show. end_state=False skips the after-show light state, for callers
+        that set the lights themselves straight afterwards (MQTT ON/OFF, all on/off)."""
         with self._lock:
-            self._stop_locked()
+            self._stop_locked(end_state)
 
     def button_press(self):
         """Show button: idle -> play next in queue; playing -> stop, once the lockout has passed.
 
-        Returns "started", "stopped", "locked" or "empty".
+        During quiet hours the button can't start a show, but it can still stop one.
+        Returns "started", "stopped", "locked", "empty" or "quiet".
         """
         with self._button_lock:
             if self._status.get("playing"):
@@ -160,6 +188,9 @@ class ShowPlayer:
                 log.info("button: stopping show")
                 self.stop()
                 return "stopped"
+            if in_quiet_hours(self.store.get_settings()["quiet_hours"], datetime.datetime.now()):
+                log.info("button ignored: quiet hours")
+                return "quiet"
             song_id = self.store.next_in_queue()
             if not song_id:
                 log.info("button: queue is empty (no enabled songs)")
@@ -176,6 +207,9 @@ class ShowPlayer:
         st["channels"] = {str(k): v for k, v in self.relays.state().items()}
         if st.get("playing"):
             st["lockout_remaining"] = round(self._lockout_remaining(), 1)
+        now = datetime.datetime.now()
+        st["clock"] = now.strftime("%H:%M")       # Pi local time, for the quiet-hours UI
+        st["quiet_hours"] = in_quiet_hours(self.store.get_settings()["quiet_hours"], now)
         nxt = self.store.next_in_queue()
         st["queue_next"] = None
         if nxt:
@@ -186,8 +220,10 @@ class ShowPlayer:
         return st
 
     # ---------- internals ----------
-    def _stop_locked(self):
+    def _stop_locked(self, end_state=True):
         if self._thread and self._thread.is_alive():
+            if self._show is not None:
+                self._show["end_state"] = end_state
             self._stop.set()
             self._thread.join(timeout=3)
         self._thread = None
@@ -210,7 +246,15 @@ class ShowPlayer:
             raise
         return proc, ipc
 
-    def _run(self, song, compiled, audio, latency, stop):
+    def _apply_end_state(self, show):
+        """Set the lights after a show ends (finished, button stop or UI stop)."""
+        mode = self.store.get_settings()["after_show"]
+        if mode == "restore":
+            self.relays.set_many(show["before"])
+        else:
+            self.relays.set_all(mode == "on")
+
+    def _run(self, song, compiled, audio, latency, stop, show):
         proc = ipc = None
         try:
             if self.mpv_path:
@@ -227,8 +271,14 @@ class ShowPlayer:
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-            self.relays.set_all(False)
-            self._status = {"playing": False}
+            if show["end_state"]:
+                try:
+                    self._apply_end_state(show)
+                except Exception:
+                    log.exception("after-show light state failed; switching all off")
+                    self.relays.set_all(False)
+            if self._show is show:
+                self._status = {"playing": False}
             log.info("show ended: %s", song["title"])
 
     def _loop(self, song, compiled, latency, stop, proc, ipc):

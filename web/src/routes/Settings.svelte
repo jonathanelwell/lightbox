@@ -5,6 +5,8 @@
   let offsets = $state({});
   let latency = $state(0);
   let lockout = $state(10);
+  let afterShow = $state('off');
+  let quiet = $state({ enabled: false, start: '22:00', end: '07:00' });
   let initialised = false;
   let saving = $state(false);
   let message = $state('');
@@ -17,6 +19,8 @@
       offsets = { ...app.settings.channel_offsets_ms };
       latency = app.settings.audio_latency_ms;
       lockout = app.settings.button_lockout_s;
+      afterShow = app.settings.after_show;
+      quiet = { ...app.settings.quiet_hours };
     }
   });
 
@@ -31,6 +35,8 @@
           CHANNELS.map((ch) => [String(ch), Math.round(Number(offsets[String(ch)]) || 0)])),
         audio_latency_ms: Number(latency) || 0,
         button_lockout_s: Math.max(0, Number(lockout) || 0),
+        after_show: afterShow,
+        quiet_hours: { ...quiet },
       });
       names = { ...app.settings.channels };
       offsets = { ...app.settings.channel_offsets_ms };
@@ -93,6 +99,32 @@
       show, and the next press plays the next song in the queue. Stop in this web UI always works.
     </p>
 
+    <div class="quiet">
+      <label><input type="checkbox" bind:checked={quiet.enabled} /> Quiet hours</label>
+      <label>from <input type="time" bind:value={quiet.start} required disabled={!quiet.enabled} /></label>
+      <label>to <input type="time" bind:value={quiet.end} required disabled={!quiet.enabled} /></label>
+      {#if app.status.quiet_hours}<span class="badge">Quiet now</span>{/if}
+    </div>
+    <p class="muted small">
+      During quiet hours the button can't start a show (it can still stop one that's playing). A window like
+      22:00 to 07:00 runs past midnight. Play on lights in this web UI still works. Times are the Pi's clock,
+      which reads {app.status.clock ?? '—'} now.
+    </p>
+
+    <h2>After a show</h2>
+    <label class="latency">
+      Lights
+      <select bind:value={afterShow}>
+        <option value="restore">Back to how they were before the show</option>
+        <option value="on">All on</option>
+        <option value="off">All off</option>
+      </select>
+    </label>
+    <p class="muted small">
+      Applies when a show finishes, or is stopped with the button or the Stop button here. MQTT ON/OFF and the
+      All on / All off test buttons set the lights themselves instead.
+    </p>
+
     <div class="row">
       <button class="primary" type="submit" disabled={saving}>Save settings</button>
       {#if message}<span class={message === 'Saved' ? 'muted' : 'error'}>{message}</span>{/if}
@@ -128,6 +160,10 @@
   .lead input { width: 80px; }
   .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
   .latency input { width: 90px; }
+  .quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; }
+  .quiet label { display: flex; align-items: center; gap: 6px; }
+  .quiet input[type='time']:disabled { opacity: 0.5; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2b2350; color: #c9b8ff; }
   .small { font-size: 12px; }
   .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
   .relays { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }

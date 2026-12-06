@@ -15,10 +15,12 @@
   - Idle: play the queue's next song. `source="queue"` advances the pointer when the show starts.
   - Playing within the lockout: ignore the press.
   - Playing after the lockout: stop the show.
+  - Idle during quiet hours (`settings.quiet_hours` {enabled, start, end} "HH:MM", Pi local time, can wrap midnight; `player.in_quiet_hours`): ignore the press (`"quiet"`). Stopping still works, and so does manual play.
 - `app/button.py` polls the button pin (default `D26` = physical pin 37, active-low) with a 30 ms debounce. `POST /api/button` simulates a press.
 - The queue (order, enabled flags, next pointer) is in `data/queue.json` (`Store.get_queue` / `set_queue` / `next_in_queue` / `advance_queue`).
 - Per-channel turn-on lead (`settings.channel_offsets_ms`, positive = earlier) is applied in `player.compile_sequence`. Only ON edges move, overlapping blocks merge, and stored sequences and the editor preview are unaffected.
 - The show player syncs relays to mpv's `time-pos` over the JSON IPC socket. Without mpv (Windows) it runs on the monotonic clock with lights only.
+- After a show ends (finished, button stop or UI stop), `ShowPlayer._apply_end_state` sets the lights from `settings.after_show`: `restore` (the state captured when the first of back-to-back shows started), `on` or `off`. `stop(end_state=False)` skips this for MQTT ON/OFF, all on/off, and a show replacing another.
 - Master volume (`app/volume.py`) runs `amixer -M -c Headphones sset Headphone N%`. It's saved as `settings.volume` (`PUT /api/volume`) and re-applied at startup. The header slider is `web/src/lib/VolumeControl.svelte`.
 - Waveform peaks are computed in the browser at upload time (`web/src/lib/peaks.js`), so the Pi never decodes audio.
 - Frontend: Svelte 5 + Vite in `web/`, built to `web/dist` (git-ignored). The editor timeline is a canvas (`web/src/lib/timeline.js` draws it, and `web/src/routes/Editor.svelte` handles interaction).

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -20,7 +21,15 @@ DEFAULT_SETTINGS = {
     "channel_offsets_ms": {str(ch): 0 for ch in range(1, CHANNEL_COUNT + 1)},
     # Master output volume 0-100, applied to the ALSA mixer at startup. None = leave it alone.
     "volume": None,
+    # Lights after a show ends (finished or stopped): "restore" = as they were before the
+    # show started, "on" = all on, "off" = all off.
+    "after_show": "off",
+    # Quiet hours: the show button can't start a show between start and end (Pi local time,
+    # "HH:MM"). end earlier than start means the window runs past midnight.
+    "quiet_hours": {"enabled": False, "start": "22:00", "end": "07:00"},
 }
+AFTER_SHOW_MODES = ("restore", "on", "off")
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_CHANNEL_OFFSET_MS = 2000
 
 MAX_NAME_LEN = 40
@@ -140,6 +149,15 @@ class Store:
         vol = stored.get("volume")
         if isinstance(vol, int) and not isinstance(vol, bool) and 0 <= vol <= 100:
             settings["volume"] = vol
+        if stored.get("after_show") in AFTER_SHOW_MODES:
+            settings["after_show"] = stored["after_show"]
+        quiet = stored.get("quiet_hours")
+        if isinstance(quiet, dict):
+            if isinstance(quiet.get("enabled"), bool):
+                settings["quiet_hours"]["enabled"] = quiet["enabled"]
+            for key in ("start", "end"):
+                if isinstance(quiet.get(key), str) and _HHMM.match(quiet[key]):
+                    settings["quiet_hours"][key] = quiet[key]
         return settings
 
     def update_settings(self, patch):
@@ -185,6 +203,28 @@ class Store:
                                         or not 0 <= vol <= 100):
                     raise Invalid("volume must be between 0 and 100")
                 settings["volume"] = None if vol is None else int(round(vol))
+            if "after_show" in patch:
+                if patch["after_show"] not in AFTER_SHOW_MODES:
+                    raise Invalid("after_show must be one of: %s" % ", ".join(AFTER_SHOW_MODES))
+                settings["after_show"] = patch["after_show"]
+            if "quiet_hours" in patch:
+                quiet = patch["quiet_hours"]
+                if not isinstance(quiet, dict):
+                    raise Invalid("quiet_hours must be an object")
+                merged = dict(settings["quiet_hours"])
+                for key, value in quiet.items():
+                    if key == "enabled":
+                        if not isinstance(value, bool):
+                            raise Invalid("quiet_hours.enabled must be true or false")
+                    elif key in ("start", "end"):
+                        if not isinstance(value, str) or not _HHMM.match(value):
+                            raise Invalid("quiet hours times must be HH:MM (24-hour)")
+                    else:
+                        raise Invalid("unknown quiet_hours field %r" % key)
+                    merged[key] = value
+                if merged["enabled"] and merged["start"] == merged["end"]:
+                    raise Invalid("quiet hours start and end can't be the same time")
+                settings["quiet_hours"] = merged
             _write_json(self._settings_path(), settings)
             return settings
 

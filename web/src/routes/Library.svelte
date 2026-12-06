@@ -170,6 +170,7 @@
         stopped: 'Stopped the show',
         locked: `Ignored: locked for ${remaining ?? 0}s more`,
         empty: 'Nothing to play: no songs are in the queue',
+        quiet: 'Ignored: quiet hours (change them in Settings)',
       }[result] || result;
       await refresh();
     } catch (e) {
@@ -190,6 +191,9 @@
   <div class="button-panel">
     <span class="muted">Next button press plays:</span>
     <strong>{nextTitle ?? '—'}</strong>
+    {#if app.status.quiet_hours}
+      <a class="quiet" href="#/settings" title="The button can't start a show right now">🌙 Quiet hours: button off</a>
+    {/if}
     <button onclick={simulatePress} title="Does exactly what the physical button does">◉ Simulate button press</button>
     {#if buttonMsg}<span class="muted small">{buttonMsg}</span>{/if}
   </div>
@@ -281,6 +285,8 @@
 <style>
   .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
   .head h1 { margin: 4px 0; }
+  .quiet { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2b2350; color: #c9b8ff;
+           text-decoration: none; }
   .button-panel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--panel);
                   border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
   .drop { border: 2px dashed var(--border); border-radius: 12px; padding: 22px; text-align: center; margin-bottom: 14px;
