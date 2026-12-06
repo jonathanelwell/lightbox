@@ -99,7 +99,7 @@ def create_app(store, relays, player, volume=None):
     @app.delete("/api/songs/<song_id>")
     def delete_song(song_id):
         if player.status().get("song_id") == song_id:
-            player.stop()
+            player.stop(by="song_deleted")
         store.delete_song(song_id)
         return "", 204
 
@@ -127,7 +127,7 @@ def create_app(store, relays, player, volume=None):
 
     @app.post("/api/show/stop")
     def show_stop():
-        player.stop()
+        player.stop(by="web")
         return jsonify(player.status())
 
     @app.get("/api/show/status")
@@ -150,8 +150,34 @@ def create_app(store, relays, player, volume=None):
 
     @app.post("/api/button")
     def button():
-        result = player.button_press()
+        result = player.button_press(trigger="simulated_button")
         return jsonify(result=result, status=player.status())
+
+    # ---------- play log ----------
+    @app.get("/api/plays")
+    def get_plays():
+        limit = request.args.get("limit", default=500, type=int)
+        plays, total = store.get_plays(max(1, min(limit, 10000)))
+        return jsonify(plays=plays, total=total)
+
+    @app.get("/api/plays.csv")
+    def plays_csv():
+        import csv
+        import io
+        plays, _ = store.get_plays()
+        out = io.StringIO()
+        fields = ["started_at", "ended_at", "title", "trigger", "result", "stopped_by",
+                  "played", "song_duration", "song_id"]
+        writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(plays)
+        return app.response_class(out.getvalue(), mimetype="text/csv", headers={
+            "Content-Disposition": "attachment; filename=lightbox-plays.csv"})
+
+    @app.delete("/api/plays")
+    def clear_plays():
+        store.clear_plays()
+        return "", 204
 
     @app.post("/api/lights")
     def lights():
@@ -162,7 +188,7 @@ def create_app(store, relays, player, volume=None):
         channel = data.get("channel")
         # All on/off decides every light itself; a single-channel toggle starts from the
         # after-show state.
-        player.stop(end_state=channel is not None)
+        player.stop(end_state=channel is not None, by="relay_test")
         if channel is None:
             relays.set_all(on)
         elif isinstance(channel, int) and 1 <= channel <= CHANNEL_COUNT:

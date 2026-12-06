@@ -29,6 +29,10 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
   - Preview bulbs show which channels are on at the playhead. Autosaves.
 - **Play on lights:** the Pi plays the song through `mpv` and switches the relays in time with it.
+- **Play history** (History page): every show is logged when it ends, with the date and time, the song, how it was
+  started (button, simulated button or web UI), how much played out of the song's length, and whether it played to
+  the end or what stopped it. Download it as CSV or clear it. Stored in `data/plays.jsonl` and trimmed to the newest
+  5,000 entries once it passes 2 MB.
 - **Master volume:** the slider in the header (and 🔊 to mute) sets the Pi's ALSA headphone mixer. It uses the
   mapped scale, so the slider sounds even across its range. The level is saved and restored when the service starts.
 - **Settings:**
@@ -57,7 +61,7 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 | `systemd/lightbox.service` | systemd unit (installed at `/lib/systemd/system/lightbox.service`). |
 | `deploy.ps1` | Builds the UI, copies code to the Pi and restarts the service. |
 
-The Pi stores data in `/srv/lightbox/data/` (`settings.json`, `queue.json` and `songs/<id>/{song.json, audio.*, peaks.json, sequence.json}`).
+The Pi stores data in `/srv/lightbox/data/` (`settings.json`, `queue.json`, `plays.jsonl` and `songs/<id>/{song.json, audio.*, peaks.json, sequence.json}`).
 Deploys never touch it. Sequence intervals are `[start_ms, end_ms]` per channel.
 
 ### Channel → GPIO (BCM) map

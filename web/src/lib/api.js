@@ -58,6 +58,9 @@ export const api = {
   saveQueue: (order, enabled) => req('PUT', '/api/queue', { order, enabled }),
   setQueueNext: (songId) => req('POST', '/api/queue/next', { song_id: songId }),
   pressButton: () => req('POST', '/api/button', {}),
+  getPlays: (limit = 500) => req('GET', `/api/plays?limit=${limit}`),
+  clearPlays: () => req('DELETE', '/api/plays'),
+  playsCsvUrl: '/api/plays.csv',
   getVolume: () => req('GET', '/api/volume'),
   setVolume: (volume) => req('PUT', '/api/volume', { volume }),
 };

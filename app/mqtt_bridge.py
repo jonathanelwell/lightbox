@@ -27,7 +27,7 @@ def start(config, relays, player):
         command = message.payload.decode(errors="replace").strip()
         log.info("MQTT command %r", command)
         if command in ("ON", "OFF"):
-            player.stop(end_state=False)      # the command decides the lights, not after_show
+            player.stop(end_state=False, by="mqtt")   # the command decides the lights, not after_show
             relays.set_all(command == "ON")
             client.publish(TOPIC_STATUS, command)
         else:

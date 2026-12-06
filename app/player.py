@@ -52,6 +52,11 @@ def compile_sequence(sequence, offsets_ms=None):
     return compiled
 
 
+def _now_iso():
+    """Local time with UTC offset, e.g. 2026-12-06T19:04:12-05:00."""
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def in_quiet_hours(quiet, now):
     """True if datetime `now` (local time) falls inside the quiet-hours window.
 
@@ -134,11 +139,16 @@ class ShowPlayer:
         self._status = {"playing": False}
         self._started = 0.0                     # monotonic time the current show started
         self._show = None                       # context of the current show (see play)
+        self._plays_logged = 0                  # bumps on every play-log entry; the UI watches it
         self._button_lock = threading.Lock()
 
     # ---------- public API ----------
-    def play(self, song_id, source="manual"):
-        """Start a show. source="queue" (button) also moves the queue on to the next song."""
+    def play(self, song_id, source="manual", trigger=None):
+        """Start a show. source="queue" (button) also moves the queue on to the next song.
+
+        trigger (for the play log): "button", "simulated_button" or "web"; defaults from source.
+        """
+        trigger = trigger or ("button" if source == "queue" else "web")
         song = self.store.get_song(song_id)          # raises NotFound
         sequence = self.store.get_sequence(song_id)
         audio = self.store.audio_path(song_id)
@@ -152,9 +162,14 @@ class ShowPlayer:
             # "Previous state" means the lights before the first of back-to-back shows,
             # not the mid-show state of the one being replaced.
             before = self._show["before"] if replacing and self._show else self.relays.state()
-            self._stop_locked(end_state=False)      # no end-state flash between shows
+            self._stop_locked(end_state=False, by="replaced")   # no end-state flash between shows
             self._stop = threading.Event()
-            self._show = {"before": before, "end_state": True}
+            self._show = {
+                "before": before, "end_state": True,
+                # for the play log
+                "started_at": _now_iso(), "trigger": trigger,
+                "stopped_by": None, "position": 0.0,
+            }
             self._started = time.monotonic()
             self._status = {
                 "playing": True, "song_id": song_id, "title": song["title"],
@@ -167,16 +182,18 @@ class ShowPlayer:
             self._thread.start()
         log.info("show started: %s", song["title"])
 
-    def stop(self, end_state=True):
+    def stop(self, end_state=True, by="web"):
         """Stop the show. end_state=False skips the after-show light state, for callers
-        that set the lights themselves straight afterwards (MQTT ON/OFF, all on/off)."""
+        that set the lights themselves straight afterwards (MQTT ON/OFF, all on/off).
+        by: who stopped it, for the play log ("web", "button", "mqtt", "relay_test", ...)."""
         with self._lock:
-            self._stop_locked(end_state)
+            self._stop_locked(end_state, by)
 
-    def button_press(self):
+    def button_press(self, trigger="button"):
         """Show button: idle -> play next in queue; playing -> stop, once the lockout has passed.
 
         During quiet hours the button can't start a show, but it can still stop one.
+        trigger: "button" (the physical one) or "simulated_button" (the web UI), for the play log.
         Returns "started", "stopped", "locked", "empty" or "quiet".
         """
         with self._button_lock:
@@ -186,7 +203,7 @@ class ShowPlayer:
                     log.info("button ignored: lockout %.1fs remaining", remaining)
                     return "locked"
                 log.info("button: stopping show")
-                self.stop()
+                self.stop(by=trigger)
                 return "stopped"
             if in_quiet_hours(self.store.get_settings()["quiet_hours"], datetime.datetime.now()):
                 log.info("button ignored: quiet hours")
@@ -195,7 +212,7 @@ class ShowPlayer:
             if not song_id:
                 log.info("button: queue is empty (no enabled songs)")
                 return "empty"
-            self.play(song_id, source="queue")
+            self.play(song_id, source="queue", trigger=trigger)
             return "started"
 
     def _lockout_remaining(self):
@@ -205,6 +222,7 @@ class ShowPlayer:
     def status(self):
         st = dict(self._status)
         st["channels"] = {str(k): v for k, v in self.relays.state().items()}
+        st["plays_logged"] = self._plays_logged
         if st.get("playing"):
             st["lockout_remaining"] = round(self._lockout_remaining(), 1)
         now = datetime.datetime.now()
@@ -220,10 +238,12 @@ class ShowPlayer:
         return st
 
     # ---------- internals ----------
-    def _stop_locked(self, end_state=True):
+    def _stop_locked(self, end_state=True, by="web"):
         if self._thread and self._thread.is_alive():
             if self._show is not None:
                 self._show["end_state"] = end_state
+                if self._show["stopped_by"] is None:
+                    self._show["stopped_by"] = by
             self._stop.set()
             self._thread.join(timeout=3)
         self._thread = None
@@ -254,15 +274,42 @@ class ShowPlayer:
         else:
             self.relays.set_all(mode == "on")
 
+    def _log_play(self, song, show, result):
+        if result == "stopped" and show["stopped_by"] is None:
+            show["stopped_by"] = "web"
+        played = show["position"]
+        if result == "finished":
+            if played >= song["duration"] - 2.0 or not self.mpv_path:
+                played = song["duration"]
+            else:
+                result = "error"            # mpv quit well before the end of the song
+        try:
+            self.store.log_play({
+                "started_at": show["started_at"],
+                "ended_at": _now_iso(),
+                "song_id": song["id"],
+                "title": song["title"],
+                "song_duration": round(song["duration"], 1),
+                "played": round(max(0.0, min(played, song["duration"])), 1),
+                "trigger": show["trigger"],
+                "result": result,                       # finished | stopped | error
+                "stopped_by": show["stopped_by"] if result == "stopped" else None,
+            })
+            self._plays_logged += 1
+        except Exception:
+            log.exception("couldn't write the play log")
+
     def _run(self, song, compiled, audio, latency, stop, show):
         proc = ipc = None
+        result = "error"
         try:
             if self.mpv_path:
                 proc, ipc = self._start_mpv(audio)
-            self._loop(song, compiled, latency, stop, proc, ipc)
+            result = "finished" if self._loop(song, compiled, latency, stop, proc, ipc, show) else "stopped"
         except Exception:
             log.exception("show failed")
         finally:
+            self._log_play(song, show, result)
             if ipc:
                 ipc.close()
             if proc and proc.poll() is None:
@@ -281,7 +328,8 @@ class ShowPlayer:
                 self._status = {"playing": False}
             log.info("show ended: %s", song["title"])
 
-    def _loop(self, song, compiled, latency, stop, proc, ipc):
+    def _loop(self, song, compiled, latency, stop, proc, ipc, show):
+        """Run the show. Returns True if the song played to the end, False if stopped."""
         duration = song["duration"]
         anchor_pos = None       # audio position (s) at anchor_mono
         anchor_mono = time.monotonic()
@@ -294,7 +342,7 @@ class ShowPlayer:
 
             if ipc is not None:
                 if proc.poll() is not None:
-                    break                                   # song finished
+                    return True                             # song finished
                 if now >= next_poll:
                     next_poll = now + POLL_INTERVAL
                     try:
@@ -313,11 +361,13 @@ class ShowPlayer:
                             else:                           # nudge gently to avoid jitter
                                 anchor_pos += err * 0.1
             elif now - anchor_mono >= duration:
-                break
+                return True
 
             if anchor_pos is not None:
                 pos = anchor_pos + (now - anchor_mono)
+                show["position"] = pos
                 self._status["position"] = round(pos, 3)
                 self.relays.set_many(states_at(compiled, pos - latency))
 
             stop.wait(TICK)
+        return False

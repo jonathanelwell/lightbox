@@ -32,6 +32,9 @@ AFTER_SHOW_MODES = ("restore", "on", "off")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_CHANNEL_OFFSET_MS = 2000
 
+PLAY_LOG_MAX_BYTES = 2 * 1024 * 1024     # about 8,000 plays
+PLAY_LOG_KEEP = 5000
+
 MAX_NAME_LEN = 40
 MAX_TITLE_LEN = 120
 
@@ -227,6 +230,57 @@ class Store:
                 settings["quiet_hours"] = merged
             _write_json(self._settings_path(), settings)
             return settings
+
+    # ---------- play log ----------
+    # plays.jsonl: one JSON object per show, oldest first. Trimmed to the newest
+    # PLAY_LOG_KEEP entries once it grows past PLAY_LOG_MAX_BYTES.
+    def _plays_path(self):
+        return os.path.join(self.data_dir, "plays.jsonl")
+
+    def log_play(self, entry):
+        path = self._plays_path()
+        line = json.dumps(entry, separators=(",", ":")) + "\n"
+        with self._lock:
+            with open(path, "ab") as f:
+                # If a power cut left a half-written last line, end it so this entry stays intact.
+                if f.tell() > 0:
+                    with open(path, "rb") as r:
+                        r.seek(-1, os.SEEK_END)
+                        if r.read(1) != b"\n":
+                            line = "\n" + line
+                f.write(line.encode("utf-8"))
+            if os.path.getsize(path) > PLAY_LOG_MAX_BYTES:
+                with open(path, "r", encoding="utf-8") as f:
+                    lines = f.readlines()[-PLAY_LOG_KEEP:]
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.writelines(lines)
+                os.replace(tmp, path)
+
+    def get_plays(self, limit=None):
+        """-> (entries newest first, total count)."""
+        with self._lock:
+            try:
+                with open(self._plays_path(), "r", encoding="utf-8") as f:
+                    lines = f.readlines()
+            except FileNotFoundError:
+                lines = []
+        plays = []
+        for line in reversed(lines):
+            try:
+                plays.append(json.loads(line))
+            except ValueError:
+                continue                    # a torn last line after a power cut
+            if limit and len(plays) >= limit:
+                break
+        return plays, len(lines)
+
+    def clear_plays(self):
+        with self._lock:
+            try:
+                os.remove(self._plays_path())
+            except FileNotFoundError:
+                pass
 
     # ---------- show queue ----------
     # queue.json: {"items": [{"id", "enabled"}], "next": id}. The item order is the

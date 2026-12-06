@@ -5,6 +5,7 @@
   import Library from './routes/Library.svelte';
   import Editor from './routes/Editor.svelte';
   import Settings from './routes/Settings.svelte';
+  import History from './routes/History.svelte';
   import VolumeControl from './lib/VolumeControl.svelte';
 
   function parseRoute() {
@@ -12,6 +13,7 @@
     const m = h.match(/^\/song\/([A-Za-z0-9]+)/);
     if (m) return { name: 'editor', id: m[1] };
     if (h.startsWith('/settings')) return { name: 'settings' };
+    if (h.startsWith('/history')) return { name: 'history' };
     return { name: 'library' };
   }
 
@@ -32,7 +34,8 @@
 <header>
   <a class="brand" href="#/">🎄 Lightbox</a>
   <nav>
-    <a href="#/" class:active={route.name !== 'settings'}>Queue</a>
+    <a href="#/" class:active={route.name === 'library' || route.name === 'editor'}>Queue</a>
+    <a href="#/history" class:active={route.name === 'history'}>History</a>
     <a href="#/settings" class:active={route.name === 'settings'}>Settings</a>
   </nav>
   <div class="status">
@@ -54,6 +57,8 @@
     {#key route.id}<Editor id={route.id} />{/key}
   {:else if route.name === 'settings'}
     <Settings />
+  {:else if route.name === 'history'}
+    <History />
   {:else}
     <Library />
   {/if}
