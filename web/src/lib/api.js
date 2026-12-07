@@ -62,6 +62,9 @@ export const api = {
   getPlays: (limit = 500) => req('GET', `/api/plays?limit=${limit}`),
   clearPlays: () => req('DELETE', '/api/plays'),
   playsCsvUrl: '/api/plays.csv',
+  getPresses: (limit = 500) => req('GET', `/api/button/presses?limit=${limit}`),
+  clearPresses: () => req('DELETE', '/api/button/presses'),
+  pressesCsvUrl: '/api/button/presses.csv',
   getVolume: () => req('GET', '/api/volume'),
   setVolume: (volume) => req('PUT', '/api/volume', { volume }),
 };

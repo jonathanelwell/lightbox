@@ -5,6 +5,8 @@
   let offsets = $state({});
   let latency = $state(0);
   let lockout = $state(10);
+  let debounceMs = $state(30);
+  let minPressMs = $state(100);
   let afterShow = $state('off');
   let quiet = $state({ enabled: false, start: '22:00', end: '07:00' });
   let initialised = false;
@@ -19,6 +21,8 @@
       offsets = { ...app.settings.channel_offsets_ms };
       latency = app.settings.audio_latency_ms;
       lockout = app.settings.button_lockout_s;
+      debounceMs = app.settings.button_debounce_ms;
+      minPressMs = app.settings.button_min_press_ms;
       afterShow = app.settings.after_show;
       quiet = { ...app.settings.quiet_hours };
     }
@@ -35,6 +39,8 @@
           CHANNELS.map((ch) => [String(ch), Math.round(Number(offsets[String(ch)]) || 0)])),
         audio_latency_ms: Number(latency) || 0,
         button_lockout_s: Math.max(0, Number(lockout) || 0),
+        button_debounce_ms: Math.round(Number(debounceMs) || 0),
+        button_min_press_ms: Math.round(Number(minPressMs) || 0),
         after_show: afterShow,
         quiet_hours: { ...quiet },
       });
@@ -97,6 +103,18 @@
     <p class="muted small">
       After the button starts a show, further presses are ignored for this long. After that, a press stops the
       show, and the next press plays the next song in the queue. Stop in this web UI always works.
+    </p>
+
+    <div class="quiet">
+      <label>Minimum press <input type="number" class="ms" min="0" max="3000" step="10" bind:value={minPressMs} /> ms</label>
+      <label>Debounce <input type="number" class="ms" min="5" max="200" step="5" bind:value={debounceMs} /> ms</label>
+    </div>
+    <p class="muted small">
+      To filter out false presses from noise or wiring, the button has to be held down for the minimum press
+      time before it counts. The show reacts as soon as that time is reached, while you're still holding it.
+      Typical deliberate presses last 100–300 ms. Debounce is how long the pin has to stay at a new level before
+      a change is noticed at all. Every press is recorded in the
+      <a href="#/history/button">button press log</a> with how long it was held.
     </p>
 
     <div class="quiet">
@@ -163,6 +181,7 @@
   .quiet { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 14px; }
   .quiet label { display: flex; align-items: center; gap: 6px; }
   .quiet input[type='time']:disabled { opacity: 0.5; }
+  .quiet input.ms { width: 80px; }
   .badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #2b2350; color: #c9b8ff; }
   .small { font-size: 12px; }
   .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; }

@@ -1,5 +1,6 @@
 """JSON file storage for settings, songs, waveform peaks and sequences."""
 
+import datetime
 import json
 import os
 import re
@@ -16,6 +17,10 @@ DEFAULT_SETTINGS = {
     "channels": {str(ch): "Channel %d" % ch for ch in range(1, CHANNEL_COUNT + 1)},
     "audio_latency_ms": 0,
     "button_lockout_s": 10,
+    # Show button filtering: the pin must hold a new level for button_debounce_ms before it
+    # counts as changed, and stay pressed for button_min_press_ms before the press counts.
+    "button_debounce_ms": 30,
+    "button_min_press_ms": 100,
     # Per-channel lead time: positive = switch the relay ON this many ms early, to make up
     # for lights that are slow to come on. Off edges are not moved.
     "channel_offsets_ms": {str(ch): 0 for ch in range(1, CHANNEL_COUNT + 1)},
@@ -34,6 +39,9 @@ MAX_CHANNEL_OFFSET_MS = 2000
 
 PLAY_LOG_MAX_BYTES = 2 * 1024 * 1024     # about 8,000 plays
 PLAY_LOG_KEEP = 5000
+PRESS_LOG_MAX_BYTES = 1024 * 1024        # about 7,000 presses
+PRESS_LOG_KEEP = 5000
+BUTTON_LIMITS_MS = {"button_debounce_ms": (5, 200), "button_min_press_ms": (0, 3000)}
 
 MAX_NAME_LEN = 40
 MAX_TITLE_LEN = 120
@@ -63,6 +71,12 @@ def _read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
+
+
+def local_iso(ts=None, ms=False):
+    """Local time with UTC offset, e.g. 2026-12-06T19:04:12-05:00 (epoch ts, default now)."""
+    dt = datetime.datetime.fromtimestamp(time.time() if ts is None else ts).astimezone()
+    return dt.isoformat(timespec="milliseconds" if ms else "seconds")
 
 
 def play_window(meta):
@@ -154,6 +168,7 @@ class Store:
         self.songs_dir = os.path.join(self.data_dir, "songs")
         os.makedirs(self.songs_dir, exist_ok=True)
         self._lock = threading.RLock()
+        self.presses_logged = 0     # bumps on every button press entry; the UI watches it
 
     # ---------- settings ----------
     def _settings_path(self):
@@ -168,6 +183,10 @@ class Store:
         for key in ("audio_latency_ms", "button_lockout_s"):
             if isinstance(stored.get(key), (int, float)):
                 settings[key] = stored[key]
+        for key, (lo, hi) in BUTTON_LIMITS_MS.items():
+            v = stored.get(key)
+            if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+                settings[key] = v
         offsets = stored.get("channel_offsets_ms")
         if isinstance(offsets, dict):
             settings["channel_offsets_ms"].update(
@@ -212,6 +231,12 @@ class Store:
                 if not isinstance(lock, (int, float)) or not 0 <= lock <= 600:
                     raise Invalid("button_lockout_s must be between 0 and 600")
                 settings["button_lockout_s"] = lock
+            for key, (lo, hi) in BUTTON_LIMITS_MS.items():
+                if key in patch:
+                    v = patch[key]
+                    if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
+                        raise Invalid("%s must be between %d and %d" % (key, lo, hi))
+                    settings[key] = int(round(v))
             if "channel_offsets_ms" in patch:
                 offsets = patch["channel_offsets_ms"]
                 if not isinstance(offsets, dict):
@@ -255,14 +280,10 @@ class Store:
             _write_json(self._settings_path(), settings)
             return settings
 
-    # ---------- play log ----------
-    # plays.jsonl: one JSON object per show, oldest first. Trimmed to the newest
-    # PLAY_LOG_KEEP entries once it grows past PLAY_LOG_MAX_BYTES.
-    def _plays_path(self):
-        return os.path.join(self.data_dir, "plays.jsonl")
-
-    def log_play(self, entry):
-        path = self._plays_path()
+    # ---------- logs (JSON lines) ----------
+    # One JSON object per line, oldest first. Trimmed to the newest `keep` entries once the
+    # file grows past `max_bytes`.
+    def _append_jsonl(self, path, entry, max_bytes, keep):
         line = json.dumps(entry, separators=(",", ":")) + "\n"
         with self._lock:
             with open(path, "ab") as f:
@@ -273,38 +294,65 @@ class Store:
                         if r.read(1) != b"\n":
                             line = "\n" + line
                 f.write(line.encode("utf-8"))
-            if os.path.getsize(path) > PLAY_LOG_MAX_BYTES:
+            if os.path.getsize(path) > max_bytes:
                 with open(path, "r", encoding="utf-8") as f:
-                    lines = f.readlines()[-PLAY_LOG_KEEP:]
+                    lines = f.readlines()[-keep:]
                 tmp = path + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     f.writelines(lines)
                 os.replace(tmp, path)
 
-    def get_plays(self, limit=None):
+    def _read_jsonl(self, path, limit=None):
         """-> (entries newest first, total count)."""
         with self._lock:
             try:
-                with open(self._plays_path(), "r", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as f:
                     lines = f.readlines()
             except FileNotFoundError:
                 lines = []
-        plays = []
+        entries = []
         for line in reversed(lines):
             try:
-                plays.append(json.loads(line))
+                entries.append(json.loads(line))
             except ValueError:
                 continue                    # a torn last line after a power cut
-            if limit and len(plays) >= limit:
+            if limit and len(entries) >= limit:
                 break
-        return plays, len(lines)
+        return entries, len(lines)
 
-    def clear_plays(self):
+    def _remove(self, path):
         with self._lock:
             try:
-                os.remove(self._plays_path())
+                os.remove(path)
             except FileNotFoundError:
                 pass
+
+    # play log: one entry per show (see ShowPlayer._log_play)
+    def _plays_path(self):
+        return os.path.join(self.data_dir, "plays.jsonl")
+
+    def log_play(self, entry):
+        self._append_jsonl(self._plays_path(), entry, PLAY_LOG_MAX_BYTES, PLAY_LOG_KEEP)
+
+    def get_plays(self, limit=None):
+        return self._read_jsonl(self._plays_path(), limit)
+
+    def clear_plays(self):
+        self._remove(self._plays_path())
+
+    # button press log: one entry per press of the show button (see app/button.py)
+    def _presses_path(self):
+        return os.path.join(self.data_dir, "button_presses.jsonl")
+
+    def log_press(self, entry):
+        self._append_jsonl(self._presses_path(), entry, PRESS_LOG_MAX_BYTES, PRESS_LOG_KEEP)
+        self.presses_logged += 1
+
+    def get_presses(self, limit=None):
+        return self._read_jsonl(self._presses_path(), limit)
+
+    def clear_presses(self):
+        self._remove(self._presses_path())
 
     # ---------- show queue ----------
     # queue.json: {"items": [{"id", "enabled"}], "next": id}. The item order is the

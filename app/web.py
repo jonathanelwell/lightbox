@@ -8,7 +8,7 @@ import subprocess
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
 from .hardware import CHANNEL_COUNT
-from .store import Invalid, NotFound
+from .store import Invalid, NotFound, local_iso
 
 log = logging.getLogger(__name__)
 
@@ -16,7 +16,7 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 MAX_UPLOAD_BYTES = 60 * 1024 * 1024
 
 
-def create_app(store, relays, player, volume=None):
+def create_app(store, relays, player, volume=None, button=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
@@ -130,9 +130,16 @@ def create_app(store, relays, player, volume=None):
         player.stop(by="web")
         return jsonify(player.status())
 
+    def button_state():
+        st = button.state() if button else {"down": None, "glitches": None}
+        st["presses_logged"] = store.presses_logged
+        return st
+
     @app.get("/api/show/status")
     def show_status():
-        return jsonify(player.status())
+        st = player.status()
+        st["button"] = button_state()
+        return jsonify(st)
 
     # ---------- queue & button ----------
     @app.get("/api/queue")
@@ -149,8 +156,10 @@ def create_app(store, relays, player, volume=None):
         return jsonify(store.set_queue_next(body().get("song_id")))
 
     @app.post("/api/button")
-    def button():
+    def simulate_button():
         result = player.button_press(trigger="simulated_button")
+        store.log_press({"at": local_iso(ms=True), "duration_ms": None, "counted": True,
+                         "result": result, "glitches_before": 0, "source": "simulated"})
         return jsonify(result=result, status=player.status())
 
     # ---------- play log ----------
@@ -177,6 +186,34 @@ def create_app(store, relays, player, volume=None):
     @app.delete("/api/plays")
     def clear_plays():
         store.clear_plays()
+        return "", 204
+
+    # ---------- button press log ----------
+    @app.get("/api/button/presses")
+    def get_presses():
+        limit = request.args.get("limit", default=500, type=int)
+        presses, total = store.get_presses(max(1, min(limit, 10000)))
+        settings = store.get_settings()
+        return jsonify(presses=presses, total=total, button=button_state(), gpio=button is not None,
+                       debounce_ms=settings["button_debounce_ms"],
+                       min_press_ms=settings["button_min_press_ms"])
+
+    @app.get("/api/button/presses.csv")
+    def presses_csv():
+        import csv
+        import io
+        presses, _ = store.get_presses()
+        out = io.StringIO()
+        fields = ["at", "duration_ms", "counted", "result", "glitches_before", "source", "stuck"]
+        writer = csv.DictWriter(out, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(presses)
+        return app.response_class(out.getvalue(), mimetype="text/csv", headers={
+            "Content-Disposition": "attachment; filename=lightbox-button-presses.csv"})
+
+    @app.delete("/api/button/presses")
+    def clear_presses():
+        store.clear_presses()
         return "", 204
 
     @app.post("/api/lights")

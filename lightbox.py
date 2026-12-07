@@ -45,7 +45,7 @@ def main():
     player = ShowPlayer(relays, store, audio_device=setting("audio_device", None))
     mqtt_bridge.start(config, relays, player)
     # Show button: BCM 26 = physical pin 37 (labelled "GPIO 25" on WiringPi pinouts).
-    start_button(setting("button_pin", "D26"), player.button_press)
+    button = start_button(setting("button_pin", "D26"), player.button_press, store)
 
     # Master volume on the headphone jack's ALSA mixer; restore the saved level.
     volume = Volume(setting("mixer_card", "Headphones"), setting("mixer_control", "Headphone"))
@@ -57,7 +57,7 @@ def main():
         except Exception as exc:
             logging.getLogger(__name__).warning("couldn't restore volume: %s", exc)
 
-    app = create_app(store, relays, player, volume)
+    app = create_app(store, relays, player, volume, button)
 
     from waitress import serve
     logging.getLogger(__name__).info("web UI on port %d, data in %s", port, data_dir)

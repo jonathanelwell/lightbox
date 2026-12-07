@@ -16,7 +16,16 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - While a show plays, presses are ignored for the **lockout** (Settings, default 10 s). After that, a press stops the show, and the next press plays the next song.
   - **Quiet hours** (Settings, off by default): between the set times the button can't start a show, but it can
     still stop one. Windows like 22:00–07:00 run past midnight. Uses the Pi's local clock and timezone.
-  - "Simulate button press" on the Queue page does the same thing.
+  - **Press filtering** (Settings): the pin must stay at a new level for the **debounce** time (default 30 ms), and a
+    press only counts once it's been held for the **minimum press** time (default 100 ms). The show reacts as soon as
+    the minimum is reached, while the button is still held.
+  - **Button press log** (History → Button presses): every press that gets past the debounce, with the date/time (to
+    the millisecond), how long it was held, and what it did (started/stopped a show, ignored for lockout/quiet
+    hours/empty queue, or too short). Shorter blips are counted as "glitches" rather than logged one by one. The page
+    shows the pin live, and the log downloads as CSV. Stored in `data/button_presses.jsonl` (newest 5,000 kept). If
+    it shows false presses, try a stronger pull-up (e.g. 4.7 kΩ), about 100 nF from the pin to GND, or shorter or
+    twisted wire.
+  - "Simulate button press" on the Queue page does the same thing (and is logged as simulated).
   - Manual "Play on lights" doesn't move the queue, and Stop in the web UI always works.
 - **Sequence editor:** waveform, time ruler and 8 channel lanes.
   - Drag in a lane to add an ON block. Drag blocks to move them and their edges to resize. Shift-click to multi-select. Right-click or Del to delete.
@@ -55,7 +64,7 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
 | `lightbox.py` | Entry point, run by `lightbox.service`. Starts relays, MQTT, show player and web server in one process. |
 | `app/hardware.py` | Relay channels (falls back to fake relays when not on a Pi). |
 | `app/player.py` | Show player: mpv playback plus relay scheduling synced to mpv's position. Button press logic. |
-| `app/button.py` | Show button input with software debounce. |
+| `app/button.py` | Show button input: debounce, minimum press time and the button press log. |
 | `app/volume.py` | Master volume through `amixer` (simulated when there's no ALSA). |
 | `app/store.py` | JSON file storage for songs, sequences, settings and the show queue. |
 | `app/web.py` | Flask REST API (`/api/...`) and static UI. |
@@ -79,7 +88,7 @@ Relays are active-low: `False` = on, `True` = off.
 
 | Input | Pin |
 | --- | --- |
-| Show button | BCM 26 (`D26`) = physical pin 37 ("GPIO 25" on WiringPi pinouts). External pull-up; pressed = low. Debounced in software (30 ms). Change it with `button_pin` in `lightbox_config.py`. |
+| Show button | BCM 26 (`D26`) = physical pin 37 ("GPIO 25" on WiringPi pinouts). External pull-up; pressed = low. Debounce and minimum press time are set on the Settings page. Change it with `button_pin` in `lightbox_config.py`. |
 
 The speaker is on the Pi's 3.5 mm headphone jack (the default ALSA output).
 

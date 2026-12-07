@@ -23,7 +23,7 @@ import threading
 import time
 
 from .hardware import CHANNEL_COUNT
-from .store import play_window
+from .store import local_iso, play_window
 
 log = logging.getLogger(__name__)
 
@@ -76,11 +76,6 @@ def mpv_trim_args(song):
     if fades:
         args.append("--af=lavfi=[%s]" % ",".join(fades))
     return args
-
-
-def _now_iso():
-    """Local time with UTC offset, e.g. 2026-12-06T19:04:12-05:00."""
-    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def in_quiet_hours(quiet, now):
@@ -193,7 +188,7 @@ class ShowPlayer:
             self._show = {
                 "before": before, "end_state": True,
                 # for the play log
-                "started_at": _now_iso(), "trigger": trigger,
+                "started_at": local_iso(), "trigger": trigger,
                 "stopped_by": None, "position": 0.0,
             }
             self._started = time.monotonic()
@@ -314,7 +309,7 @@ class ShowPlayer:
         try:
             self.store.log_play({
                 "started_at": show["started_at"],
-                "ended_at": _now_iso(),
+                "ended_at": local_iso(),
                 "song_id": song["id"],
                 "title": song["title"],
                 "song_duration": round(length, 1),          # after trimming

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, formatTime } from '../lib/api.js';
   import { app } from '../lib/state.svelte.js';
+  import HistoryTabs from '../lib/HistoryTabs.svelte';
 
   let plays = $state([]);
   let total = $state(0);
@@ -59,6 +60,8 @@
   const pct = (p) => (p.song_duration > 0 ? Math.min(100, (p.played / p.song_duration) * 100) : 0);
   const finished = $derived(plays.filter((p) => p.result === 'finished').length);
 </script>
+
+<HistoryTabs active="shows" />
 
 <div class="head">
   <h1>Play history</h1>
