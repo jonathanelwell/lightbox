@@ -38,6 +38,9 @@ PLAY_LOG_KEEP = 5000
 MAX_NAME_LEN = 40
 MAX_TITLE_LEN = 120
 
+MIN_PLAY_LENGTH = 1.0     # shortest a trimmed song may be (s)
+MAX_FADE = 10.0           # longest fade in/out (s)
+
 
 class NotFound(Exception):
     pass
@@ -60,6 +63,27 @@ def _read_json(path, default=None):
             return json.load(f)
     except FileNotFoundError:
         return default
+
+
+def play_window(meta):
+    """(start, end) in seconds of the audio file: the part that plays after trimming."""
+    duration = float(meta["duration"])
+    start = min(float(meta.get("trim_start") or 0.0), duration)
+    end = meta.get("trim_end")
+    end = duration if end is None else max(start, min(float(end), duration))
+    return start, end
+
+
+def _with_length(meta):
+    start, end = play_window(meta)
+    meta["length"] = round(end - start, 3)      # derived, never stored
+    return meta
+
+
+def _number(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise Invalid("%s must be a number" % name)
+    return float(value)
 
 
 def empty_sequence():
@@ -391,7 +415,7 @@ class Store:
         for name in os.listdir(self.songs_dir):
             meta = _read_json(os.path.join(self.songs_dir, name, "song.json"))
             if meta:
-                songs.append(meta)
+                songs.append(_with_length(meta))
         songs.sort(key=lambda s: s.get("title", "").lower())
         return songs
 
@@ -399,7 +423,7 @@ class Store:
         meta = _read_json(os.path.join(self._song_dir(song_id), "song.json"))
         if not meta:
             raise NotFound(song_id)
-        return meta
+        return _with_length(meta)
 
     def add_song(self, file_storage, title, duration, peaks):
         filename = file_storage.filename or ""
@@ -436,7 +460,7 @@ class Store:
         except Exception:
             shutil.rmtree(path, ignore_errors=True)
             raise
-        return meta
+        return _with_length(meta)
 
     def update_song(self, song_id, patch):
         with self._lock:
@@ -446,8 +470,44 @@ class Store:
                 if not isinstance(title, str) or not title.strip():
                     raise Invalid("title must be non-empty text")
                 meta["title"] = title.strip()[:MAX_TITLE_LEN]
+            self._apply_trim(meta, patch)
+            meta.pop("length", None)
             _write_json(os.path.join(self._song_dir(song_id), "song.json"), meta)
-            return meta
+            return _with_length(meta)
+
+    @staticmethod
+    def _apply_trim(meta, patch):
+        """Trim (start/end, s, in audio-file time) and fades. The audio file is never changed."""
+        keys = ("trim_start", "trim_end", "fade_in", "fade_out")
+        if not any(k in patch for k in keys):
+            return
+        duration = float(meta["duration"])
+        start = meta.get("trim_start") or 0.0
+        end = meta.get("trim_end")
+        if "trim_start" in patch:
+            start = _number(patch["trim_start"], "trim_start")
+        if "trim_end" in patch:
+            end = None if patch["trim_end"] is None else _number(patch["trim_end"], "trim_end")
+        if end is not None and end >= duration - 0.005:
+            end = None                                  # up to the end of the file
+        stop = duration if end is None else end
+        if start < 0 or start >= duration:
+            raise Invalid("trim start must be between 0 and the song's length")
+        if end is not None and end <= 0:
+            raise Invalid("trim end must be after the start of the song")
+        if stop - start < MIN_PLAY_LENGTH:
+            raise Invalid("the trimmed song must be at least %g s long" % MIN_PLAY_LENGTH)
+        fades = {}
+        for k in ("fade_in", "fade_out"):
+            v = _number(patch[k], k) if k in patch else float(meta.get(k) or 0.0)
+            if not 0 <= v <= MAX_FADE:
+                raise Invalid("%s must be 0-%g s" % (k.replace("_", " "), MAX_FADE))
+            fades[k] = round(v, 2)
+        if fades["fade_in"] + fades["fade_out"] > stop - start:
+            raise Invalid("the fades are longer than the trimmed song")
+        meta["trim_start"] = round(start, 3)
+        meta["trim_end"] = None if end is None else round(end, 3)
+        meta.update(fades)
 
     def delete_song(self, song_id):
         shutil.rmtree(self._song_dir(song_id))

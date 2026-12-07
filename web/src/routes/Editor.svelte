@@ -13,6 +13,8 @@
   let { id } = $props();
 
   const MIN_BLOCK = 0.02;      // seconds
+  const MIN_PLAY = 1;          // shortest trimmed song (s); the server checks this too
+  const FADES = [0, 0.5, 1, 2, 3, 5, 8];
   const MAX_PPS = 2000;        // max zoom, pixels per second
   const UNDO_LIMIT = 100;
 
@@ -40,6 +42,18 @@
   let hasClip = $state(!!clipboard);
   let clipMsg = $state('');
   let clipMsgTimer;
+  // Trim (audio-file seconds). Blocks stay in audio-file time, so trimming never moves them.
+  let trimStart = $state(0);
+  let trimEnd = $state(0);
+  let fadeIn = $state(0);
+  let fadeOut = $state(0);
+  let trimDirty = $state(false);
+  let trimMsg = $state('');
+  let outsideCount = $state(0);  // blocks wholly in the trimmed-off audio
+  let trimCount = 0;
+  let trimTimer;
+  let trimMsgTimer;
+  let stopAtTrimEnd = false;     // preview: pause at the trim end (set when play starts before it)
 
   // ---------- non-reactive editor model (redrawn explicitly) ----------
   let peaks = null;
@@ -64,6 +78,7 @@
   let rafId = 0;
 
   const duration = $derived(song?.duration ?? 0);
+  const isTrimmed = $derived(trimStart > 0.0005 || trimEnd < duration - 0.0005 || fadeIn > 0 || fadeOut > 0);
   const showOnPi = $derived(app.status.playing && app.status.song_id === id);
 
   function loadTapOffset() {
@@ -88,10 +103,16 @@
             blocks.push({ id: nextId++, ch, s: s0 / 1000, e: e0 / 1000 });
           }
         }
+        trimStart = s.trim_start || 0;
+        trimEnd = s.trim_end ?? s.duration;
+        fadeIn = s.fade_in || 0;
+        fadeOut = s.fade_out || 0;
         song = s;
+        countOutside();
         await tick();
         resize();
         fit();
+        seek(trimStart);
       } catch (e) {
         loadError = e.message;
       }
@@ -124,11 +145,11 @@
 
   onDestroy(() => {
     cancelAnimationFrame(rafId);
-    if (dirty) save();
+    if (dirty || trimDirty) save();
   });
 
   function onBeforeUnload(ev) {
-    if (dirty) { save(); ev.preventDefault(); }
+    if (dirty || trimDirty) { save(); ev.preventDefault(); }
   }
 
   function toSequence() {
@@ -151,18 +172,32 @@
     dirty = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(save, 1500);
+    countOutside();
     updateBulbs();
     requestDraw();
   }
 
   async function save() {
     clearTimeout(saveTimer);
-    if (!dirty || !song) return;
-    const at = changeCount;
+    clearTimeout(trimTimer);
+    if ((!dirty && !trimDirty) || !song) return;
     saving = true;
     try {
-      await api.saveSequence(id, toSequence());
-      if (changeCount === at) dirty = false;
+      if (trimDirty) {
+        const at = trimCount;
+        song = await api.updateSong(id, {
+          trim_start: round3(trimStart),
+          trim_end: trimEnd >= duration - 0.005 ? null : round3(trimEnd),
+          fade_in: fadeIn,
+          fade_out: fadeOut,
+        });
+        if (trimCount === at) trimDirty = false;
+      }
+      if (dirty) {
+        const at = changeCount;
+        await api.saveSequence(id, toSequence());
+        if (changeCount === at) dirty = false;
+      }
       saveError = '';
     } catch (e) {
       saveError = e.message;
@@ -173,6 +208,7 @@
 
   // ---------- model helpers ----------
   const clampT = (t) => Math.max(0, Math.min(duration, t));
+  const round3 = (t) => Math.round(t * 1000) / 1000;
 
   function serialize() {
     return blocks.map((b) => [b.ch, b.s, b.e]);
@@ -367,6 +403,93 @@
     changed();
   }
 
+  // ---------- trim ----------
+  /** Set the trim start and/or end (null = keep), keeping at least MIN_PLAY and room for the fades. */
+  function setTrim(s, e) {
+    const moving = s != null && e == null ? 'start' : e != null && s == null ? 'end' : null;
+    s = clampT(s ?? trimStart);
+    e = clampT(e ?? trimEnd);
+    const min = Math.min(duration, Math.max(MIN_PLAY, fadeIn + fadeOut));
+    if (e - s < min) {
+      if (moving === 'start') s = Math.max(0, e - min);
+      else if (moving === 'end') e = Math.min(duration, s + min);
+      else { s = 0; e = duration; }
+    }
+    trimStart = round3(s);
+    trimEnd = round3(e);
+    trimChanged();
+  }
+
+  function setFade(which, v) {
+    v = Number(v) || 0;
+    const room = trimEnd - trimStart - (which === 'in' ? fadeOut : fadeIn);
+    v = Math.max(0, Math.min(v, room));
+    if (which === 'in') fadeIn = v; else fadeOut = v;
+    trimChanged();
+  }
+
+  function trimChanged() {
+    trimCount++;
+    trimDirty = true;
+    clearTimeout(trimTimer);
+    trimTimer = setTimeout(save, 700);
+    countOutside();
+    requestDraw();
+  }
+
+  function resetTrim() {
+    fadeIn = 0;
+    fadeOut = 0;
+    setTrim(0, duration);
+    trimFlash('Trim removed: the whole file plays');
+  }
+
+  function trimFlash(msg) {
+    trimMsg = msg;
+    clearTimeout(trimMsgTimer);
+    trimMsgTimer = setTimeout(() => (trimMsg = ''), 3500);
+  }
+
+  /** Cut the silence at each end, found from the waveform peaks. */
+  function autoTrim() {
+    const d = peaks?.data;
+    if (!d?.length) return;
+    const n = d.length / 2;
+    const amp = (i) => Math.max(-d[2 * i], d[2 * i + 1]);
+    let loudest = 0;
+    for (let i = 0; i < n; i++) loudest = Math.max(loudest, amp(i));
+    const thr = Math.max(2, loudest * 0.03);      // about -30 dB below the loudest point
+    let first = -1, last = -1;
+    for (let i = 0; i < n; i++) if (amp(i) >= thr) { first = i; break; }
+    for (let i = n - 1; i >= 0; i--) if (amp(i) >= thr) { last = i; break; }
+    if (first < 0) { trimFlash('No sound found to trim to'); return; }
+    const s = Math.max(0, first / peaks.rate - 0.1);
+    const e = Math.min(duration, (last + 1) / peaks.rate + 0.3);
+    setTrim(s, e);
+    const cutS = trimStart, cutE = duration - trimEnd;
+    trimFlash(cutS < 0.05 && cutE < 0.05 ? 'No silence at either end'
+      : `Cut ${cutS.toFixed(1)} s of silence from the start and ${cutE.toFixed(1)} s from the end`);
+  }
+
+  function countOutside() {
+    outsideCount = blocks.filter((b) => b.e <= trimStart || b.s >= trimEnd).length;
+  }
+
+  /** Preview volume for the fades at audio time t. */
+  function fadeGain(t) {
+    let g = 1;
+    if (fadeIn > 0 && t >= trimStart && t < trimStart + fadeIn) g = (t - trimStart) / fadeIn;
+    if (fadeOut > 0 && t > trimEnd - fadeOut && t <= trimEnd) g = Math.min(g, (trimEnd - t) / fadeOut);
+    return Math.max(0, Math.min(1, g));
+  }
+
+  function hitTrim(x) {
+    const ds = Math.abs(x - (trimStart * pps - scrollX()));
+    const de = Math.abs(x - (trimEnd * pps - scrollX()));
+    if (Math.min(ds, de) > TL.TRIM_GRAB_PX) return null;
+    return ds <= de ? 'start' : 'end';
+  }
+
   // ---------- grid / snapping ----------
   const validBpm = () => (bpm >= 20 && bpm <= 400 ? bpm : null);
   const gridStep = () => (validBpm() ? 60 / bpm / subdivision : 0);
@@ -423,6 +546,7 @@
       pending,
       playhead: currentTime,
       grid: validBpm() ? { bpm, offset: beatOffset || 0, sub: subdivision } : null,
+      trim: { start: trimStart, end: trimEnd, fadeIn, fadeOut },
     });
   }
 
@@ -479,8 +603,17 @@
   // ---------- transport ----------
   function togglePlay() {
     if (!audio) return;
-    if (audio.paused) audio.play();
-    else audio.pause();
+    if (!audio.paused) { audio.pause(); return; }
+    // At the trim end (where the last preview stopped): go round again from the trim start.
+    if (Math.abs(currentTime - trimEnd) < 0.05 && trimEnd < duration) seek(trimStart);
+    // Stop at the trim end, unless you start past it (to listen to the cut-off part).
+    stopAtTrimEnd = currentTime < trimEnd - 0.05;
+    audio.volume = fadeGain(currentTime);
+    audio.play();
+  }
+
+  function toStart() {
+    seek(currentTime > trimStart + 0.01 || trimStart === 0 ? trimStart : 0);
   }
 
   function seek(t) {
@@ -493,6 +626,11 @@
 
   function frame() {
     currentTime = audio.currentTime;
+    if (stopAtTrimEnd && currentTime >= trimEnd) {
+      audio.pause();
+      audio.currentTime = currentTime = trimEnd;
+    }
+    audio.volume = fadeGain(currentTime);
     if (follow) keepPlayheadVisible();
     updateBulbs();
     render();
@@ -560,7 +698,7 @@
     if (mod && k.toLowerCase() === 'd') { ev.preventDefault(); duplicate(); return; }
     if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); deleteSelected(); return; }
     if (k === 'Escape') { setSelection([]); setRegion(null); return; }
-    if (k === 'Home') { seek(0); return; }
+    if (k === 'Home') { toStart(); return; }
     if (/^[1-8]$/.test(k) && !mod && !ev.altKey) {
       ev.preventDefault();
       if (ev.repeat || !recording || !playing) return;
@@ -603,6 +741,11 @@
     canvas.setPointerCapture(ev.pointerId);
     const p = pointerPos(ev);
     const ch = TL.laneAt(p.y);
+    const trimHandle = !ch && hitTrim(p.x);
+    if (trimHandle) {                         // ruler/waveform: drag a trim handle
+      drag = { mode: 'trim', which: trimHandle };
+      return;
+    }
     if (!ch) {
       if (p.y < TL.RULER_H) {                 // ruler: click/drag to scrub
         drag = { mode: 'seek' };
@@ -646,10 +789,16 @@
     if (!drag) {
       const ch = TL.laneAt(p.y);
       const hit = ch && hitTest(ch, p.x);
-      canvas.style.cursor = !ch ? (p.y < TL.RULER_H ? 'pointer' : 'text') : hit?.edge ? 'ew-resize' : hit ? 'grab' : 'crosshair';
+      canvas.style.cursor = !ch ? (hitTrim(p.x) ? 'ew-resize' : p.y < TL.RULER_H ? 'pointer' : 'text')
+        : hit?.edge ? 'ew-resize' : hit ? 'grab' : 'crosshair';
       return;
     }
     if (drag.mode === 'seek') { seek(p.t); return; }
+    if (drag.mode === 'trim') {
+      if (drag.which === 'start') setTrim(p.t, null);
+      else setTrim(null, p.t);
+      return;
+    }
     if (drag.mode === 'region') {
       if (!drag.moved) {
         if (Math.abs(p.x - drag.x0) < 3) return;
@@ -747,9 +896,9 @@
       <div class="save-state">
         {#if saveError}<span class="error">Save failed: {saveError}</span>
         {:else if saving}<span class="muted">Saving…</span>
-        {:else if dirty}<span class="muted">Unsaved changes</span>
+        {:else if dirty || trimDirty}<span class="muted">Unsaved changes</span>
         {:else}<span class="muted">Saved</span>{/if}
-        <button onclick={save} disabled={!dirty || saving}>Save</button>
+        <button onclick={save} disabled={(!dirty && !trimDirty) || saving}>Save</button>
       </div>
     </div>
 
@@ -759,7 +908,7 @@
     <div class="toolbar">
       <div class="group">
         <button class="primary" onclick={togglePlay} title="Play/pause (Space)">{playing ? '❚❚ Pause' : '▶ Play'}</button>
-        <button onclick={() => seek(0)} title="Back to start (Home)">⏮</button>
+        <button onclick={toStart} title="Back to the trim start; again for the very start (Home)">⏮</button>
         <span class="time">{formatTime(currentTime, 2)} / {formatTime(duration)}</span>
       </div>
 
@@ -827,6 +976,46 @@
       </div>
     </div>
 
+    <div class="toolbar trimbar">
+      <div class="group">
+        <strong class="glabel" title="Skip audio at the start and end. The audio file isn't changed, so you can undo this any time.">✂ Trim</strong>
+        <label title="The show starts here; audio before it is skipped">Start
+          <input type="number" class="num" min="0" max={duration} step="0.01" value={trimStart.toFixed(2)}
+                 onchange={(e) => setTrim(+e.currentTarget.value, null)} /> s</label>
+        <button onclick={() => setTrim(currentTime, null)} title="Start the song at the playhead">⇥ here</button>
+        <label title="The show ends here; audio after it is skipped">End
+          <input type="number" class="num" min="0" max={duration} step="0.01" value={trimEnd.toFixed(2)}
+                 onchange={(e) => setTrim(null, +e.currentTarget.value)} /> s</label>
+        <button onclick={() => setTrim(null, currentTime)} title="End the song at the playhead">here ⇤</button>
+      </div>
+      <div class="group">
+        <button onclick={autoTrim} title="Cut the silence at the start and end">Auto-trim silence</button>
+        <button onclick={resetTrim} disabled={!isTrimmed} title="Play the whole file again">Reset</button>
+      </div>
+      <div class="group">
+        <label title="Fade the sound in from the trim start">Fade in
+          <select value={fadeIn} onchange={(e) => setFade('in', e.currentTarget.value)}>
+            {#each FADES as f}<option value={f}>{f ? `${f} s` : 'none'}</option>{/each}
+            {#if !FADES.includes(fadeIn)}<option value={fadeIn}>{fadeIn} s</option>{/if}
+          </select></label>
+        <label title="Fade the sound out before the trim end — useful when you end the song early">Fade out
+          <select value={fadeOut} onchange={(e) => setFade('out', e.currentTarget.value)}>
+            {#each FADES as f}<option value={f}>{f ? `${f} s` : 'none'}</option>{/each}
+            {#if !FADES.includes(fadeOut)}<option value={fadeOut}>{fadeOut} s</option>{/if}
+          </select></label>
+      </div>
+      <div class="group">
+        <span class="muted">
+          {#if trimMsg}{trimMsg}
+          {:else}Plays {formatTime(trimEnd - trimStart, 1)}{trimEnd - trimStart < duration - 0.01 ? ` of ${formatTime(duration, 1)}` : ''}{/if}
+        </span>
+        {#if outsideCount}
+          <span class="warn" title="These blocks are in the trimmed-off audio, so they won't play">
+            ⚠ {outsideCount} block{outsideCount === 1 ? '' : 's'} outside the trim</span>
+        {/if}
+      </div>
+    </div>
+
     <div class="timeline">
       <div class="labels">
         <div style:height="{TL.RULER_H}px"></div>
@@ -864,6 +1053,7 @@
       Drag in a lane to add a block · drag a block to move, its edges to resize · Shift-click to multi-select ·
       right-click or Del to delete · Ctrl+wheel to zoom · Space to play/pause ·
       Record: while playing, hold keys 1–8 to switch channels on.<br />
+      Trim: drag the yellow handles at each end of the waveform, or use the trim bar.<br />
       Highlight a section: drag across the waveform (all channels) or Shift+drag in the lanes (some channels) ·
       Ctrl+C / Ctrl+X copy or cut it · click the ruler to put the playhead where it should go, then Ctrl+V to paste
       (a pasted section replaces what was there) · Ctrl+D duplicates it straight after · Del clears it · Esc
@@ -887,6 +1077,9 @@
   .num { width: 64px; }
   .time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; margin-left: 4px; }
   .region-info { font-variant-numeric: tabular-nums; }
+  .trimbar { padding: 8px 12px; }
+  .glabel { font-size: 13px; color: #f2b84b; margin-right: 4px; }
+  .warn { color: #f2b84b; }
   .rec.active { background: #b3261e; border-color: #e5483f; color: #fff; }
 
   .timeline { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel); }

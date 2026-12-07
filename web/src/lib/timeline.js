@@ -27,7 +27,11 @@ const C = {
   region: 'rgba(110,160,255,0.16)',
   regionTime: 'rgba(110,160,255,0.10)',
   regionEdge: 'rgba(140,180,255,0.9)',
+  trimmed: 'rgba(8,10,16,0.62)',
+  trim: '#f2b84b',
 };
+
+export const TRIM_GRAB_PX = 7;   // how close (px) to a trim line counts as grabbing it
 
 /** Lane (channel 1-8) under canvas y, or 0 for the ruler/waveform area. */
 export function laneAt(y) {
@@ -55,11 +59,11 @@ function label(t, step) {
 /**
  * view:  { width, scroll, pps }
  * model: { duration, peaks, blocks, selected:Set, region:{a,b,ch0,ch1}|null, pending:{ch:startSec},
- *          playhead, grid:{bpm,offset,sub}|null }
+ *          playhead, grid:{bpm,offset,sub}|null, trim:{start,end,fadeIn,fadeOut}|null }
  */
 export function draw(ctx, view, model) {
   const { width, scroll, pps } = view;
-  const { duration, peaks, blocks, selected, region, pending, playhead, grid } = model;
+  const { duration, peaks, blocks, selected, region, pending, playhead, grid, trim } = model;
   const t0 = scroll / pps;
   const t1 = (scroll + width) / pps;
   const X = (t) => t * pps - scroll;
@@ -178,6 +182,32 @@ export function draw(ctx, view, model) {
       ctx.strokeRect(Math.round(xa) + 0.5, yTop + 0.5, Math.max(1, Math.round(xb - xa) - 1), yBot - yTop - 1);
       ctx.fillStyle = C.regionEdge;
       ctx.fillRect(xa, RULER_H - 3, xb - xa, 3);
+    }
+  }
+
+  // Trimmed-off audio: dim it, and draw the trim handles and fade ramps.
+  if (trim) {
+    const xs = X(trim.start);
+    const xe = X(trim.end);
+    ctx.fillStyle = C.trimmed;
+    if (xs > 0) ctx.fillRect(0, 0, Math.min(width, xs), HEIGHT);
+    if (xe < width) ctx.fillRect(Math.max(0, xe), 0, width - Math.max(0, xe), HEIGHT);
+
+    ctx.strokeStyle = C.trim;
+    ctx.lineWidth = 1.5;
+    const top = RULER_H + 4;
+    const bot = LANES_TOP - 4;
+    ctx.beginPath();
+    if (trim.fadeIn > 0) { ctx.moveTo(xs, bot); ctx.lineTo(X(trim.start + trim.fadeIn), top); }
+    if (trim.fadeOut > 0) { ctx.moveTo(X(trim.end - trim.fadeOut), top); ctx.lineTo(xe, bot); }
+    ctx.stroke();
+
+    ctx.fillStyle = C.trim;
+    const tabY = RULER_H + WAVE_H / 2 - 12;
+    for (const [x, dir] of [[xs, 1], [xe, -1]]) {
+      if (x < -10 || x > width + 10) continue;
+      ctx.fillRect(Math.round(x) - (dir > 0 ? 0 : 1), 0, 2, HEIGHT);
+      ctx.fillRect(dir > 0 ? x : x - 8, tabY, 8, 24);       // grab tab, pointing into the song
     }
   }
 

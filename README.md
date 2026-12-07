@@ -28,6 +28,11 @@ an 8-channel sequence editor per song, and plays shows (music plus lights). MQTT
   - **Beat grid:** BPM (or tap tempo), beat-1 offset and a 1/4–1/32 grid with snapping. Hold Alt to bypass snapping.
   - **Live recording:** turn on Record, play the song, and hold keys 1–8 to switch channels on.
   - Preview bulbs show which channels are on at the playhead. Autosaves.
+  - **Trim:** drag the yellow handles at either end of the waveform, or use the trim bar (start/end in seconds, "here"
+    buttons for the playhead, **Auto-trim silence**, Reset). Optional fade in/out. The audio file isn't changed: mpv
+    plays only the trimmed part (`--start`/`--end`, fades via `afade`), and sequence blocks keep their place. Blocks in
+    the cut-off audio are flagged and don't play. The editor preview stops at the trim end, and the library, status and
+    play history all use the trimmed length.
 - **Play on lights:** the Pi plays the song through `mpv` and switches the relays in time with it.
 - **Play history** (History page): every show is logged when it ends, with the date and time, the song, how it was
   started (button, simulated button or web UI), how much played out of the song's length, and whether it played to

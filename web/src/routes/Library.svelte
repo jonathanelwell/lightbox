@@ -262,7 +262,7 @@
               {#if song.id === nextId}<span class="badge">Up next</span>{/if}
             </span>
           {/if}
-          <span class="muted small">{formatTime(song.duration)}{live ? ` · playing ${formatTime(app.status.position)}` : ''}</span>
+          <span class="muted small" title={song.length < song.duration - 0.01 ? `Trimmed from ${formatTime(song.duration)}` : undefined}>{formatTime(song.length ?? song.duration)}{song.length < song.duration - 0.01 ? ' ✂' : ''}{live ? ` · playing ${formatTime(app.status.position)}` : ''}</span>
         </div>
         <div class="actions">
           {#if song.id !== nextId && song.enabled}

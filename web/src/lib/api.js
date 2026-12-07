@@ -44,6 +44,7 @@ export const api = {
   listSongs: () => req('GET', '/api/songs'),
   getSong: (id) => req('GET', `/api/songs/${id}`),
   renameSong: (id, title) => req('PATCH', `/api/songs/${id}`, { title }),
+  updateSong: (id, patch) => req('PATCH', `/api/songs/${id}`, patch),
   deleteSong: (id) => req('DELETE', `/api/songs/${id}`),
   getPeaks: (id) => req('GET', `/api/songs/${id}/peaks`),
   getSequence: (id) => req('GET', `/api/songs/${id}/sequence`),

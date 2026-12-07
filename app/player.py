@@ -5,6 +5,10 @@ socket and interpolated with the monotonic clock in between), so the relays
 track the audio rather than a separate timer. When mpv is not available
 (e.g. local development on Windows) the show runs on the monotonic clock with
 lights only.
+
+Trimmed songs play only their window (song trim_start..trim_end, in audio-file time).
+Sequences stay in audio-file time; positions reported to the UI and the play log
+count from the trim start.
 """
 
 import bisect
@@ -19,6 +23,7 @@ import threading
 import time
 
 from .hardware import CHANNEL_COUNT
+from .store import play_window
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +55,27 @@ def compile_sequence(sequence, offsets_ms=None):
                 merged.append([s, e])
         compiled[ch] = ([s for s, _ in merged], [e for _, e in merged])
     return compiled
+
+
+def mpv_trim_args(song):
+    """mpv options that play only the trimmed part of the song, with its fades."""
+    start, end = play_window(song)
+    args = []
+    if start > 0:
+        args.append("--start=%.3f" % start)
+    if end < float(song["duration"]):
+        args.append("--end=%.3f" % end)
+    fades = []
+    fade_in = float(song.get("fade_in") or 0)
+    fade_out = float(song.get("fade_out") or 0)
+    # afade times are audio-file timestamps, which mpv keeps after the --start seek.
+    if fade_in > 0:
+        fades.append("afade=t=in:st=%.3f:d=%.3f" % (start, fade_in))
+    if fade_out > 0:
+        fades.append("afade=t=out:st=%.3f:d=%.3f" % (end - fade_out, fade_out))
+    if fades:
+        args.append("--af=lavfi=[%s]" % ",".join(fades))
+    return args
 
 
 def _now_iso():
@@ -173,7 +199,7 @@ class ShowPlayer:
             self._started = time.monotonic()
             self._status = {
                 "playing": True, "song_id": song_id, "title": song["title"],
-                "duration": song["duration"], "position": 0.0, "source": source,
+                "duration": song["length"], "position": 0.0, "source": source,
             }
             self._thread = threading.Thread(
                 target=self._run, name="show",
@@ -248,7 +274,7 @@ class ShowPlayer:
             self._thread.join(timeout=3)
         self._thread = None
 
-    def _start_mpv(self, audio):
+    def _start_mpv(self, audio, song):
         try:
             os.unlink(IPC_SOCKET)
         except FileNotFoundError:
@@ -257,6 +283,7 @@ class ShowPlayer:
                "--input-ipc-server=" + IPC_SOCKET]
         if self.audio_device:
             cmd.append("--audio-device=" + self.audio_device)
+        cmd += mpv_trim_args(song)
         cmd.append(audio)
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
         try:
@@ -278,9 +305,10 @@ class ShowPlayer:
         if result == "stopped" and show["stopped_by"] is None:
             show["stopped_by"] = "web"
         played = show["position"]
+        length = song["length"]
         if result == "finished":
-            if played >= song["duration"] - 2.0 or not self.mpv_path:
-                played = song["duration"]
+            if played >= length - 2.0 or not self.mpv_path:
+                played = length
             else:
                 result = "error"            # mpv quit well before the end of the song
         try:
@@ -289,8 +317,8 @@ class ShowPlayer:
                 "ended_at": _now_iso(),
                 "song_id": song["id"],
                 "title": song["title"],
-                "song_duration": round(song["duration"], 1),
-                "played": round(max(0.0, min(played, song["duration"])), 1),
+                "song_duration": round(length, 1),          # after trimming
+                "played": round(max(0.0, min(played, length)), 1),
                 "trigger": show["trigger"],
                 "result": result,                       # finished | stopped | error
                 "stopped_by": show["stopped_by"] if result == "stopped" else None,
@@ -304,7 +332,7 @@ class ShowPlayer:
         result = "error"
         try:
             if self.mpv_path:
-                proc, ipc = self._start_mpv(audio)
+                proc, ipc = self._start_mpv(audio, song)
             result = "finished" if self._loop(song, compiled, latency, stop, proc, ipc, show) else "stopped"
         except Exception:
             log.exception("show failed")
@@ -329,13 +357,16 @@ class ShowPlayer:
             log.info("show ended: %s", song["title"])
 
     def _loop(self, song, compiled, latency, stop, proc, ipc, show):
-        """Run the show. Returns True if the song played to the end, False if stopped."""
-        duration = song["duration"]
+        """Run the show. Returns True if the song played to the end, False if stopped.
+
+        Positions here are audio-file time, like the sequence; the trim start is 0 for the UI.
+        """
+        start, end = play_window(song)
         anchor_pos = None       # audio position (s) at anchor_mono
         anchor_mono = time.monotonic()
         next_poll = 0.0
         if ipc is None:
-            anchor_pos = 0.0    # lights-only: start the clock now
+            anchor_pos = start  # lights-only: start the clock now
 
         while not stop.is_set():
             now = time.monotonic()
@@ -360,13 +391,13 @@ class ShowPlayer:
                                 anchor_pos, anchor_mono = measured, now
                             else:                           # nudge gently to avoid jitter
                                 anchor_pos += err * 0.1
-            elif now - anchor_mono >= duration:
+            elif anchor_pos + (now - anchor_mono) >= end:
                 return True
 
             if anchor_pos is not None:
                 pos = anchor_pos + (now - anchor_mono)
-                show["position"] = pos
-                self._status["position"] = round(pos, 3)
+                show["position"] = pos - start
+                self._status["position"] = round(max(0.0, pos - start), 3)
                 self.relays.set_many(states_at(compiled, pos - latency))
 
             stop.wait(TICK)
